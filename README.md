@@ -1,0 +1,43 @@
+# Outreach pipeline
+
+Finds local political candidates and officeholders, drafts personal emails, and sends approved ones through Instantly. See `CLAUDE.md` for the full design and rules.
+
+## Install (once)
+
+Windows:
+```
+py -3.11 -m venv .venv
+.venv\Scripts\activate
+pip install -r requirements.txt
+copy .env.example .env
+```
+
+Mac:
+```
+python3.11 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+cp .env.example .env
+```
+
+Then fill in the keys in `.env`. Never commit that file.
+
+## Run the dashboard
+
+Double-click `start.bat` (Windows) or `start.command` (Mac), or run:
+```
+python -m app
+```
+
+## Run a job
+
+With the venv activated:
+```
+python -m pipeline --help
+python -m pipeline scrape
+python -m pipeline verify
+python -m pipeline write      # local only, uses your Claude login
+python -m pipeline push
+python -m pipeline stats
+python -m pipeline optimize
+```
