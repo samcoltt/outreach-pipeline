@@ -187,7 +187,7 @@ def review_angle(vid: int, action: str):
 
 @app.get("/settings")
 def settings_page(request: Request):
-    return render(request, "settings.html", hidden={"verify_used_today"}, choices=CHOICES, long_text=LONG_TEXT, saved="saved" in request.query_params)
+    return render(request, "settings.html", hidden={"verify_used_today", "brave_searches"}, choices=CHOICES, long_text=LONG_TEXT, saved="saved" in request.query_params)
 
 
 @app.post("/settings")

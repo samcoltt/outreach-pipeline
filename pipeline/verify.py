@@ -3,7 +3,8 @@
     python -m pipeline verify
 
 Checks unverified addresses plus any verified more than 30 days ago. Paid checks stop at the
-max_verifications_per_day setting. Invalid addresses are never re-checked (no point paying), and
+max_verifications_per_day setting, and never once the account's credit balance hits 0 (the free plan
+is a one-time grant, so this matters). Invalid addresses are never re-checked (no point paying), and
 the database refuses to queue them (constraint contacts_invalid_not_queued). Duplicate addresses
 can't exist: contacts.email is unique.
 """
@@ -30,6 +31,10 @@ class Verifier:
         """Return valid | invalid | catch_all | unknown, or None to retry on a later run."""
         raise NotImplementedError
 
+    def credits_left(self) -> int:
+        """Paid checks still available on the account. Checked before every paid call."""
+        return 10**9
+
 
 class MillionVerifier(Verifier):
     URL = "https://api.millionverifier.com/api/v3/"  # docs: developer.millionverifier.com
@@ -37,6 +42,17 @@ class MillionVerifier(Verifier):
 
     def __init__(self, key: str):
         self.key = key
+        self.left = None  # unknown until asked; then kept current from each check's "credits" field
+
+    def credits_left(self) -> int:
+        if self.left is None:
+            r = httpx.get(self.URL + "credits", params={"api": self.key}, timeout=30)
+            r.raise_for_status()
+            data = r.json()
+            if data.get("error") or "credits" not in data:  # can't read the balance: don't spend blind
+                raise RuntimeError(f"MillionVerifier credit check failed: {data}")
+            self.left = int(data["credits"])
+        return self.left
 
     def check(self, email: str) -> str | None:
         r = httpx.get(self.URL, params={"api": self.key, "email": email, "timeout": 20}, timeout=40)
@@ -44,6 +60,10 @@ class MillionVerifier(Verifier):
         data = r.json()
         if data.get("error"):  # bad key, no credits, blocked IP: stop the run instead of burning through
             raise RuntimeError(f"MillionVerifier: {data['error']}")
+        if "credits" in data:
+            self.left = int(data["credits"])
+        else:
+            self.left -= 1
         return self.RESULTS.get(data.get("result"))  # "error" or an unexpected value: retry later
 
 
@@ -96,6 +116,7 @@ def run(verifier: Verifier | None = None, ids: list[int] | None = None) -> str:
 
     run_id = db.insert("runs", {"job": "verify", "summary": "running"})[0]["id"]
     n = {"invalid": 0, "paid": 0, "waiting": 0, "retry": 0}
+    out_of_credits = False
     try:
         for c in todo:
             result = free_check(c["email"])
@@ -104,7 +125,7 @@ def run(verifier: Verifier | None = None, ids: list[int] | None = None) -> str:
                 n["invalid"] += 1
             elif result == "retry":
                 n["retry"] += 1
-            elif verifier and used < cap:
+            elif verifier and used < cap and not out_of_credits and verifier.credits_left() > 0:
                 status = verifier.check(c["email"])
                 used += 1
                 n["paid"] += 1
@@ -114,8 +135,10 @@ def run(verifier: Verifier | None = None, ids: list[int] | None = None) -> str:
                 else:
                     n["retry"] += 1
             else:
+                out_of_credits = out_of_credits or bool(verifier and used < cap)
                 n["waiting"] += 1
-        why = "no MILLIONVERIFIER_API_KEY" if not verifier else f"daily cap of {cap} reached"
+        why = ("no MILLIONVERIFIER_API_KEY" if not verifier else "MillionVerifier credits used up" if out_of_credits
+               else f"daily cap of {cap} reached")
         summary = (f"{len(todo)} to check: {n['invalid']} invalid, {n['paid']} paid checks, {n['retry']} retry later"
                    + (f", {n['waiting']} passed free checks and wait ({why})" if n["waiting"] else ""))
         db.update("runs", {"finished_at": now(), "ok": True, "summary": summary}, id=run_id)

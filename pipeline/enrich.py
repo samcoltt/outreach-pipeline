@@ -4,10 +4,15 @@ Never guesses an address: an email is stored only if it appears on a public page
 URL goes in contacts.email_source. Sets has_good_website: true = has its own campaign site,
 false = searched and found none (Facebook-only counts as none). Skips Facebook entirely (its terms
 forbid scraping).
+
+Brave limit: at most 999 searches in any 31 days (MONTHLY_LIMIT, deliberately not a dashboard setting).
+Each search is counted in the database *before* it's sent, so a crash can't undercount.
 """
+import json
 import os
 import re
 import time
+from datetime import date, timedelta
 from urllib.parse import urljoin, urlparse
 
 import httpx
@@ -17,6 +22,8 @@ from pipeline import db
 from pipeline.sources import get, last_name, now
 
 BRAVE = "https://api.search.brave.com/res/v1/web/search"
+MONTHLY_LIMIT = 999  # past this Brave bills the card. Rolling 31 days, so no billing month can exceed it.
+WINDOW_DAYS = 31
 EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 JUNK_EMAIL = re.compile(r"(example\.|sentry|wixpress|godaddy|squarespace|domain\.com|yourname|\.(png|jpe?g|gif|webp|svg)$)", re.I)
 NOT_CAMPAIGN = ("facebook.com", "instagram.com", "x.com", "twitter.com", "linkedin.com", "youtube.com", "tiktok.com",
@@ -73,12 +80,39 @@ def find_email(site: str, full_name: str) -> tuple[str | None, str | None]:
     return None, None
 
 
+class LimitReached(Exception):
+    pass
+
+
+def searches_used(log: dict | None = None) -> int:
+    log = json.loads(db.get_setting("brave_searches") or "{}") if log is None else log
+    start = date.today() - timedelta(days=WINDOW_DAYS - 1)
+    return sum(n for d, n in log.items() if date.fromisoformat(d) >= start)
+
+
+def reserve_search():
+    """Count one search, or raise LimitReached. Called before every Brave request."""
+    log = json.loads(db.get_setting("brave_searches") or "{}")
+    if searches_used(log) >= MONTHLY_LIMIT:
+        raise LimitReached(f"Brave limit reached: {MONTHLY_LIMIT} searches in the last {WINDOW_DAYS} days")
+    start = (date.today() - timedelta(days=WINDOW_DAYS - 1)).isoformat()
+    log = {d: n for d, n in log.items() if d >= start}
+    today = date.today().isoformat()
+    log[today] = log.get(today, 0) + 1
+    db.set_setting("brave_searches", json.dumps(log))
+
+
 def search(full_name: str, jurisdiction: str, state: str, key: str) -> list[str]:
+    reserve_search()
     words = re.sub(r'["“].+?["”]', "", full_name).split()
     q = f'"{words[0]} {last_name(full_name)}" {jurisdiction} {state}'
     r = httpx.get(BRAVE, params={"q": q, "count": 10}, timeout=30,
                   headers={"X-Subscription-Token": key, "Accept": "application/json"})
     r.raise_for_status()
+    # Brave's own count, "per-second, per-month" remaining. If it says the month is spent, stop too.
+    left = r.headers.get("X-RateLimit-Remaining", "").split(",")
+    if len(left) > 1 and left[1].strip().isdigit() and int(left[1]) <= 0:
+        raise LimitReached("Brave reports this month's free searches are used up")
     time.sleep(1.1)  # free plan: 1 query per second
     return [x["url"] for x in r.json().get("web", {}).get("results", [])]
 
@@ -107,6 +141,7 @@ def run(limit: int = 100) -> str:
         raise RuntimeError("Set BRAVE_API_KEY in .env (free plan at api-dashboard.search.brave.com)")
     run_id = db.insert("runs", {"job": "enrich", "summary": "running"})[0]["id"]
     searches = checked = sites = emails = 0
+    stopped = ""
     try:
         todo = (db.client().table("contacts").select("*").is_("enriched_at", "null").neq("status", "do_not_contact")
                 .order("contact_type").order("id").limit(limit * 3).execute().data)  # candidates sort first
@@ -115,6 +150,9 @@ def run(limit: int = 100) -> str:
                 break
             try:
                 fields, searched = enrich(c, key)
+            except LimitReached as e:
+                stopped = f" (stopped: {e})"
+                break
             except httpx.HTTPStatusError as e:
                 if e.response.status_code in (401, 402, 403, 429):
                     raise RuntimeError(f"Brave refused the search ({e.response.status_code}): key wrong or monthly quota used up")
@@ -124,7 +162,7 @@ def run(limit: int = 100) -> str:
             checked += 1
             sites += fields["has_good_website"]
             emails += "email" in fields
-        summary = f"{checked} checked, {searches} searches, {sites} campaign sites, {emails} emails found"
+        summary = f"{checked} checked, {searches} searches, {sites} campaign sites, {emails} emails found, {searches_used()}/{MONTHLY_LIMIT} Brave searches used in {WINDOW_DAYS} days{stopped}"
         db.update("runs", {"finished_at": now(), "ok": True, "summary": summary}, id=run_id)
         return summary
     except Exception as e:
