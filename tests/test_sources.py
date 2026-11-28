@@ -106,6 +106,10 @@ def main():
     rows = dane.parse(buf.getvalue(), "u")
     assert [(r["full_name"], r["office"]) for r in rows] == [("Kalvin D. Barrett", "Sheriff"), ("Jack W. Ordman", "Sheriff")], rows
 
+    from pipeline.sources import _allowed
+    # elections.il.gov's robots.txt starts with a byte-order mark and says Disallow: / for everyone.
+    assert not _allowed("https://elections.il.gov/CampaignDisclosure/CommitteeSearch.aspx")
+
     print("PASS")
 
 

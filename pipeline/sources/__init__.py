@@ -44,7 +44,10 @@ def _allowed(url: str) -> bool:
         rp = robotparser.RobotFileParser()
         _wait_turn(p.netloc)
         r = httpx.get(f"{p.scheme}://{p.netloc}/robots.txt", headers={"User-Agent": USER_AGENT}, timeout=30, follow_redirects=True)
-        rp.parse(r.text.splitlines() if r.status_code == 200 else [])  # no robots.txt = allowed
+        if r.status_code in (401, 403):
+            rp.disallow_all = True  # same rule as urllib's own RobotFileParser.read()
+        else:  # strip a byte-order mark: it hides the first "User-agent" line and silently allows everything
+            rp.parse(r.text.lstrip("\ufeff").splitlines() if r.status_code == 200 else [])  # no robots.txt = allowed
         _robots[p.netloc] = rp
     return _robots[p.netloc].can_fetch(USER_AGENT, url)
 
