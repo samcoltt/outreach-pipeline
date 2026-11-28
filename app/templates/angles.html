@@ -10,15 +10,19 @@
 <div class="panel">
   <table class="grid" id="angles">
     <thead><tr><th>Name</th><th>Status</th><th>By</th><th class="num">Sends</th><th class="num">Replies</th><th class="num">Reply rate</th>
-      <th class="num">Positive</th><th class="num">Unsubs</th><th class="num">Bounces</th></tr></thead>
+      <th class="num">Positive</th><th class="num">Positive rate</th><th class="num">Unsubs</th><th class="num">Bounces</th>
+      <th>Judged</th><th class="num">Next share</th></tr></thead>
     <tbody>
-    {% for v in live %}{% set sent = stat(v.id, 'sent') %}
+    {% for v in live %}{% set s = stats(v.id) %}{% set sent = s.sends %}
       <tr>
         <td title="{{ v.angle_prompt }}">{{ v.name }}</td><td>{{ v.status }}</td><td>{{ v.created_by }}</td>
-        <td class="num">{{ sent }}</td><td class="num">{{ stat(v.id, 'reply') }}</td>
-        <td class="num">{{ '%.1f%%' % (100 * stat(v.id, 'reply') / sent) if sent else '-' }}</td>
-        <td class="num">{{ stat(v.id, 'positive_reply') }}</td><td class="num">{{ stat(v.id, 'unsubscribe') }}</td>
-        <td class="num">{{ stat(v.id, 'bounce') }}</td>
+        <td class="num">{{ sent }}</td><td class="num">{{ s.reply }}</td>
+        <td class="num">{{ '%.1f%%' % (100 * s.reply / sent) if sent else '-' }}</td>
+        <td class="num">{{ s.positive_reply }}</td>
+        <td class="num">{{ '%.1f%%' % (100 * s.positive_reply / sent) if sent else '-' }}</td>
+        <td class="num">{{ s.unsubscribe }}</td><td class="num">{{ s.bounce }}</td>
+        <td class="{{ 'good' if sent >= min_sends else 'muted' }}">{{ 'yes' if sent >= min_sends else 'warming up (%d/%d)' % (sent, min_sends) }}</td>
+        <td class="num">{{ '%.0f%%' % (100 * shares[v.id]) if v.id in shares else '-' }}</td>
       </tr>
     {% endfor %}
     </tbody>

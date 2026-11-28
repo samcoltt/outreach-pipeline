@@ -12,7 +12,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from pipeline import db, sources as pipeline_sources, writer
+from pipeline import db, optimizer, sources as pipeline_sources, writer
 from pipeline.__main__ import JOBS
 
 HERE = Path(__file__).parent
@@ -198,9 +198,9 @@ async def edit_email(request: Request, eid: int):
 @app.get("/angles")
 def angles(request: Request):
     variants = q("variants").select("*").order("created_at", desc=True).execute().data
-    counts = Counter((e["variant_id"], e["type"]) for e in
-                     q("events").select("variant_id, type").not_.is_("variant_id", "null").execute().data)
-    return render(request, "angles.html", variants=variants, stat=lambda vid, t: counts[(vid, t)])
+    stats = optimizer.angle_stats()
+    return render(request, "angles.html", variants=variants, stats=lambda vid: stats.get(vid) or optimizer.empty(),
+                  shares=optimizer.shares(optimizer.live_angles(), stats), min_sends=optimizer.MIN_SENDS)
 
 
 @app.post("/angles/{vid}/{action}")
@@ -214,7 +214,7 @@ def review_angle(vid: int, action: str):
 
 @app.get("/settings")
 def settings_page(request: Request):
-    return render(request, "settings.html", hidden={"verify_used_today", "brave_searches", "instantly_stats_since"}, choices=CHOICES, long_text=LONG_TEXT, saved="saved" in request.query_params)
+    return render(request, "settings.html", hidden={"verify_used_today", "brave_searches", "instantly_stats_since", "kill_switch_reason"}, choices=CHOICES, long_text=LONG_TEXT, saved="saved" in request.query_params)
 
 
 @app.post("/settings")

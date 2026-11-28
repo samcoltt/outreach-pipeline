@@ -23,6 +23,9 @@ def main():
     w.add_argument("--limit", type=int, help="max sequences this run (default: what's left of daily_draft_limit)")
     w.add_argument("--contact", type=int, help="draft one contact by id")
     w.add_argument("--writer", choices=["claude", "ollama"], help="default: the writer setting")
+    o = sub.choices["optimize"]
+    o.add_argument("--dry-run", action="store_true", help="show stats, allocation and kill-switch verdict; change nothing")
+    o.add_argument("--force", action="store_true", help="propose a challenger even if one was proposed this week")
     args = parser.parse_args()
 
     if args.job == "scrape":
@@ -47,6 +50,12 @@ def main():
     elif args.job in ("push", "stats"):
         from pipeline import instantly
         print(getattr(instantly, args.job)())
+        if args.job == "stats":
+            from pipeline import optimizer
+            print(optimizer.guard())  # fresh bounce/unsubscribe numbers: check the kill switch now
+    elif args.job == "optimize":
+        from pipeline import optimizer
+        print(optimizer.run(dry_run=args.dry_run, force=args.force))
     else:
         print(f"'{args.job}' is not built yet.")
 

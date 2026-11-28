@@ -20,7 +20,7 @@ from string import Template
 
 import httpx
 
-from pipeline import db
+from pipeline import db, optimizer
 from pipeline.sources import now
 
 PROMPT = Template((Path(__file__).parent / "prompt.md").read_text(encoding="utf-8"))
@@ -60,29 +60,38 @@ def parse(text: str) -> dict:
     return seq
 
 
+def claude(prompt: str, tools: str = "Skill", events: list | None = None) -> str:
+    """One headless `claude -p` call on your Pro plan; returns its final text. tools="" allows no tools at all."""
+    exe = shutil.which("claude")
+    if not exe:
+        raise RuntimeError("claude isn't on PATH")
+    p = subprocess.run([exe, "-p", "--tools", tools, *(["--allowedTools", tools] if tools else []),
+                        "--output-format", "stream-json", "--verbose", "--no-session-persistence", "--strict-mcp-config",
+                        "--settings", '{"disableAllHooks": true}'],
+                       input=prompt, capture_output=True, text=True, encoding="utf-8", timeout=900,
+                       cwd=tempfile.gettempdir())  # neutral folder: don't load this repo's CLAUDE.md
+    out = [json.loads(line) for line in p.stdout.splitlines() if line.startswith("{")]
+    if events is not None:
+        events += out
+    result = next((e for e in out if e.get("type") == "result"), None)
+    if not result or result.get("is_error"):
+        why = (result or {}).get("result") or p.stderr or p.stdout
+        if re.search(r"usage limit|limit reached|rate.?limit|429|out of (extra )?usage", why or "", re.I):
+            raise UsageLimit(why[:300])
+        raise RuntimeError(f"claude -p failed: {(why or '')[:300]}")
+    return result["result"]
+
+
 class ClaudeCodeWriter(Writer):
     """`claude -p` on your Pro plan. Its only tool is Skill, so it can run the humanizer and nothing else."""
     name = "claude"
 
     def write(self, prompt):
-        exe = shutil.which("claude")
-        if not exe:
-            raise RuntimeError("claude isn't on PATH")
-        p = subprocess.run([exe, "-p", "--tools", "Skill", "--allowedTools", "Skill", "--output-format", "stream-json",
-                            "--verbose", "--no-session-persistence", "--strict-mcp-config",
-                            "--settings", '{"disableAllHooks": true}'],
-                           input=prompt + HUMANIZE, capture_output=True, text=True, encoding="utf-8", timeout=900,
-                           cwd=tempfile.gettempdir())  # neutral folder: don't load this repo's CLAUDE.md
-        events = [json.loads(line) for line in p.stdout.splitlines() if line.startswith("{")]
-        result = next((e for e in events if e.get("type") == "result"), None)
-        if not result or result.get("is_error"):
-            why = (result or {}).get("result") or p.stderr or p.stdout
-            if re.search(r"usage limit|limit reached|rate.?limit|429|out of (extra )?usage", why or "", re.I):
-                raise UsageLimit(why[:300])
-            raise RuntimeError(f"claude -p failed: {(why or '')[:300]}")
+        events = []
+        text = claude(prompt + HUMANIZE, events=events)
         humanized = any(b.get("type") == "tool_use" and "humanizer" in json.dumps(b.get("input"))
                         for e in events if e.get("type") == "assistant" for b in e["message"]["content"])
-        return parse(result["result"]), humanized
+        return parse(text), humanized
 
 
 class OllamaWriter(Writer):
@@ -228,12 +237,6 @@ def todo(n: int, contact: int | None) -> list[dict]:
     return [c for c in rows if c["email"].lower() not in blocked][:n]
 
 
-def pick_angle(angles: list[dict], used: dict) -> dict:
-    angle = min(angles, key=lambda a: (used.get(a["id"], 0), a["id"]))  # spread drafts evenly across angles
-    used[angle["id"]] = used.get(angle["id"], 0) + 1
-    return angle
-
-
 def save(c: dict, angle: dict, seq: dict, humanized: bool, writer: str, settings: dict) -> bool:
     allowed, tail = allowed_text(c, angle, settings), "\n\n" + signature(settings)
     rows = []
@@ -256,13 +259,13 @@ def run(limit: int | None = None, contact: int | None = None, writer: str | None
     missing = [k for k in ("sender_name", "footer_address", "offer_text") if not (settings.get(k) or "").strip()]
     if missing:
         raise RuntimeError(f"Fill in {', '.join(missing)} on the Settings page first (every email needs them)")
-    angles = db.client().table("variants").select("*").in_("status", ["approved", "active"]).execute().data
+    angles = optimizer.live_angles()
     if not angles:
         raise RuntimeError("Approve at least one angle on the Angles page first")
     room = max(int(settings.get("daily_draft_limit") or 0) - drafted_today(), 0)
     n = 1 if contact else min(limit or room, room)
     w = make_writer(writer or settings.get("writer") or "claude", settings)
-    used = {}
+    stats, used = optimizer.angle_stats(), {}
     for e in db.client().table("emails").select("variant_id").eq("step", 1).not_.is_("variant_id", "null").execute().data:
         used[e["variant_id"]] = used.get(e["variant_id"], 0) + 1
 
@@ -271,7 +274,7 @@ def run(limit: int | None = None, contact: int | None = None, writer: str | None
     notes = []
     try:
         for c in todo(n, contact) if n else []:
-            angle = pick_angle(angles, used)
+            angle = optimizer.choose(angles, stats, used)
             prompt = build_prompt(c, angle, settings)
             try:
                 try:
