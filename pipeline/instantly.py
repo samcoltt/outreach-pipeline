@@ -103,10 +103,11 @@ def finish(run_id, ok: bool, summary: str):
 
 def push() -> str:
     s = settings()
-    if s.get("instantly_enabled") != "true":
-        return "Instantly is off (Settings > instantly_enabled is false): nothing pushed"
-    if s.get("kill_switch") == "on":
-        return "Kill switch is on: nothing pushed"
+    skip = ("Instantly is off (Settings > instantly_enabled is false): nothing pushed" if s.get("instantly_enabled") != "true"
+            else "Kill switch is on: nothing pushed" if s.get("kill_switch") == "on" else None)
+    if skip:
+        finish(log_run("push"), True, skip)  # still logged, so the health panel shows the schedule is alive
+        return skip
     camp = campaigns(s)
     if not camp:
         raise RuntimeError("Set instantly_campaign_main (and instantly_campaign_catchall) on the Settings page")
@@ -183,7 +184,9 @@ def stats() -> str:
     s = settings()
     camp = campaigns(s)
     if not camp:
-        raise RuntimeError("Set instantly_campaign_main (and instantly_campaign_catchall) on the Settings page")
+        skip = "Instantly isn't set up yet (no campaign ids in Settings): nothing to pull"
+        finish(log_run("stats"), True, skip)
+        return skip
     run_id = log_run("stats")
     started = datetime.now(timezone.utc)
     try:

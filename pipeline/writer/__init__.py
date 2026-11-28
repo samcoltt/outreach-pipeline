@@ -258,11 +258,12 @@ def save(c: dict, angle: dict, seq: dict, humanized: bool, writer: str, settings
 def run(limit: int | None = None, contact: int | None = None, writer: str | None = None) -> str:
     settings = {r["key"]: r["value"] for r in db.select("settings")}
     missing = [k for k in ("sender_name", "footer_address", "offer_text") if not (settings.get(k) or "").strip()]
-    if missing:
-        raise RuntimeError(f"Fill in {', '.join(missing)} on the Settings page first (every email needs them)")
     angles = optimizer.live_angles()
-    if not angles:
-        raise RuntimeError("Approve at least one angle on the Angles page first")
+    problem = (f"Fill in {', '.join(missing)} on the Settings page first (every email needs them)" if missing
+               else None if angles else "Approve at least one angle on the Angles page first")
+    if problem:  # logged as a failed run, so a scheduled write that can't start still shows on Overview
+        db.insert("runs", {"job": "write", "finished_at": now(), "ok": False, "summary": problem})
+        raise RuntimeError(problem)
     room = max(int(settings.get("daily_draft_limit") or 0) - drafted_today(), 0)
     n = 1 if contact else min(limit or room, room)
     w = make_writer(writer or settings.get("writer") or "claude", settings)

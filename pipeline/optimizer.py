@@ -151,6 +151,9 @@ Output only JSON: {{"name": "short name", "angle_prompt": "the instruction for t
 
 
 def propose(force: bool = False) -> str:
+    import shutil
+    if not shutil.which("claude"):
+        return "challenger: skipped here (needs your Claude login; runs from your computer's daily task)"
     week_ago = (datetime.now(timezone.utc) - timedelta(days=7)).isoformat()
     if not force and db.client().table("variants").select("id").eq("created_by", "claude").gte("created_at", week_ago).execute().data:
         return "challenger: one was proposed this week already"

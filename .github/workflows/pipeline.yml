@@ -1,0 +1,66 @@
+# Scheduled pipeline jobs. GitHub cron runs in UTC; times below are US Central Standard Time (UTC-6).
+# During daylight saving (March to November) each job runs one hour later on the clock.
+# Every job writes to the runs table, so results and failures show on the dashboard's Overview.
+# The writer is NOT here: it needs Sam's Claude login, so it runs on his computer.
+name: pipeline
+
+on:
+  schedule:
+    - cron: "0 11 * * *"     # scrape     daily        5:00 am CT
+    - cron: "0 12 * * *"     # verify     daily        6:00 am CT
+    - cron: "30 13 * * 1-5"  # push       weekdays     7:30 am CT
+    - cron: "0 14 * * *"     # stats      twice daily  8:00 am CT
+    - cron: "0 23 * * *"     # stats                   5:00 pm CT
+    - cron: "0 13 * * 1"     # optimize   Mondays      7:00 am CT (kill-switch check; challengers come from Sam's PC)
+  workflow_dispatch:
+    inputs:
+      job:
+        description: Job to run now
+        type: choice
+        options: [scrape, verify, push, stats, optimize]
+
+permissions:
+  contents: read
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Pick the job
+        id: pick
+        env:
+          SCHEDULE: ${{ github.event.schedule }}
+          CHOSEN: ${{ inputs.job }}
+        run: |
+          case "$SCHEDULE" in
+            "0 11 * * *")    job=scrape ;;
+            "0 12 * * *")    job=verify ;;
+            "30 13 * * 1-5") job=push ;;
+            "0 14 * * *"|"0 23 * * *") job=stats ;;
+            "0 13 * * 1")    job=optimize ;;
+            *)               job="$CHOSEN" ;;
+          esac
+          case "$job" in scrape|verify|push|stats|optimize) ;; *) echo "unknown job '$job'"; exit 1 ;; esac
+          echo "job=$job" >> "$GITHUB_OUTPUT"
+          echo "### $job" >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - run: pip install -r requirements.txt
+
+      - name: Run ${{ steps.pick.outputs.job }}
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+          OPENSTATES_API_KEY: ${{ secrets.OPENSTATES_API_KEY }}
+          MILLIONVERIFIER_API_KEY: ${{ secrets.MILLIONVERIFIER_API_KEY }}
+          INSTANTLY_API_KEY: ${{ secrets.INSTANTLY_API_KEY }}
+          JOB: ${{ steps.pick.outputs.job }}
+        shell: bash  # -eo pipefail, so a failing job still fails the run through tee
+        run: python -m pipeline "$JOB" | tee -a "$GITHUB_STEP_SUMMARY"
