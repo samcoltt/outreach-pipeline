@@ -1,5 +1,7 @@
 """Dashboard routes. Every page reads Supabase live."""
 import html
+import subprocess
+import sys
 from collections import Counter
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -10,7 +12,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from pipeline import db, sources as pipeline_sources
+from pipeline import db, sources as pipeline_sources, writer
 from pipeline.__main__ import JOBS
 
 HERE = Path(__file__).parent
@@ -21,8 +23,7 @@ templates = Jinja2Templates(directory=HERE / "templates")
 STATUSES = ["new", "queued", "drafted", "approved", "in_instantly", "replied", "interested", "won", "lost", "do_not_contact"]
 VERIFY = ["unverified", "valid", "invalid", "catch_all", "unknown"]
 TYPES = ["candidate", "officeholder"]
-WORD_LIMITS = {1: 120, 2: 80, 3: 80}
-CHOICES = {"auto_approve": ["false", "true"], "instantly_enabled": ["false", "true"], "kill_switch": ["off", "on"]}
+CHOICES = {"writer": ["claude", "ollama"], "auto_approve": ["false", "true"], "instantly_enabled": ["false", "true"], "kill_switch": ["off", "on"]}
 LONG_TEXT = {"footer_address", "offer_text"}
 
 
@@ -130,15 +131,33 @@ def run_source(sid: int):
     return back("/sources")
 
 
+def writing() -> bool:
+    r = q("runs").select("started_at, finished_at").eq("job", "write").order("started_at", desc=True).limit(1).execute().data
+    return bool(r) and not r[0]["finished_at"] and r[0]["started_at"] > ago(hours=3)
+
+
 @app.get("/drafts")
 def drafts(request: Request):
-    rows = (q("emails").select("*, contacts(full_name, office, jurisdiction, state, email)")
-            .eq("review_status", "pending").order("contact_id").order("step").execute().data)
+    rows = (q("emails").select("*, contacts(full_name, office, jurisdiction, state, email, verify_status)")
+            .in_("review_status", ["pending", "flagged"]).order("contact_id").order("step").execute().data)
     groups = {}
     for e in rows:
-        e["words"], e["limit"] = len(e["body"].split()), WORD_LIMITS[e["step"]]
-        groups.setdefault(e["contact_id"], {"contact": e["contacts"], "emails": []})["emails"].append(e)
-    return render(request, "drafts.html", groups=groups)
+        e["checks"] = e["checks"] or {"words": len(e["body"].split()), "limit": writer.WORD_LIMITS[e["step"]], "problems": []}
+        g = groups.setdefault(e["contact_id"], {"contact": e["contacts"], "emails": [], "flagged": False})
+        g["emails"].append(e)
+        g["flagged"] |= e["review_status"] == "flagged"
+    return render(request, "drafts.html", groups=groups, writing=writing(),
+                  room=max(int(db.get_setting("daily_draft_limit") or 0) - writer.drafted_today(), 0))
+
+
+@app.post("/drafts/write")
+def write_drafts():
+    # Runs on this computer in the background (it needs your Claude login); progress shows in Job health.
+    if not writing():
+        flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
+        subprocess.Popen([sys.executable, "-m", "pipeline", "write"], cwd=HERE.parent, creationflags=flags,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    return back("/drafts")
 
 
 @app.post("/drafts/approve-all")
@@ -155,7 +174,9 @@ def review_sequence(cid: int, action: str):
     new = {"approve": "approved", "reject": "rejected"}.get(action)
     if not new:
         raise HTTPException(404)
-    q("emails").update({"review_status": new}).eq("contact_id", cid).eq("review_status", "pending").execute()
+    # Flagged drafts can be rejected but not approved: fix them first (an edit re-runs the checks).
+    allowed = ["pending"] if new == "approved" else ["pending", "flagged"]
+    q("emails").update({"review_status": new}).eq("contact_id", cid).in_("review_status", allowed).execute()
     if new == "approved":
         db.update("contacts", {"status": "approved"}, id=cid)
     return HTMLResponse("")  # HTMX swaps the sequence out of the queue
@@ -164,8 +185,14 @@ def review_sequence(cid: int, action: str):
 @app.post("/emails/{eid}")
 async def edit_email(request: Request, eid: int):
     data = await form(request)
-    db.update("emails", {"subject": data.get("subject", ""), "body": data["body"]}, id=eid)
-    return HTMLResponse("Saved")
+    found = db.select("emails", id=eid)
+    if not found:
+        raise HTTPException(404)
+    # Your own edit counts as human-written.
+    db.update("emails", {"subject": data.get("subject", ""), "body": data["body"].replace(chr(13), ""), "humanized": True}, id=eid)
+    problems = writer.recheck(found[0]["contact_id"])
+    msg = "Saved. All checks pass." if not problems else "Saved. Still flagged: " + "; ".join(problems)
+    return HTMLResponse(html.escape(msg))
 
 
 @app.get("/angles")

@@ -19,6 +19,10 @@ def main():
         sub.add_parser(name, help=help_text)
     sub.choices["scrape"].add_argument("--source", help="one source module, e.g. openstates (default: all)")
     sub.choices["enrich"].add_argument("--limit", type=int, default=100, help="max searches this run (default 100)")
+    w = sub.choices["write"]
+    w.add_argument("--limit", type=int, help="max sequences this run (default: what's left of daily_draft_limit)")
+    w.add_argument("--contact", type=int, help="draft one contact by id")
+    w.add_argument("--writer", choices=["claude", "ollama"], help="default: the writer setting")
     args = parser.parse_args()
 
     if args.job == "scrape":
@@ -37,6 +41,9 @@ def main():
     elif args.job == "enrich":
         from pipeline import enrich
         print(enrich.run(limit=args.limit))
+    elif args.job == "write":
+        from pipeline import writer
+        print(writer.run(limit=args.limit, contact=args.contact, writer=args.writer))
     else:
         print(f"'{args.job}' is not built yet.")
 

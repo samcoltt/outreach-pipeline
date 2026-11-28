@@ -9,7 +9,7 @@ def main():
         db.select(t, limit=1)  # fails loudly if a table is missing
     print(f"All {len(TABLES)} tables found.")
 
-    assert db.get_setting("daily_draft_limit") == "30", "settings not seeded; re-run the migration"
+    assert db.get_setting("daily_draft_limit") is not None, "settings not seeded; re-run the migration"
 
     row = db.insert("contacts", {
         "full_name": "Test Person", "first_name": "Test", "office": "School Board",

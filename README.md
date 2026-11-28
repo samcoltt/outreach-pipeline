@@ -38,7 +38,9 @@ python -m pipeline scrape                 # all active sources
 python -m pipeline scrape --source cook   # just one
 python -m pipeline enrich --limit 100     # find campaign sites + public emails (Brave Search)
 python -m pipeline verify
-python -m pipeline write      # local only, uses your Claude login
+python -m pipeline write                  # draft + humanize sequences (local, uses your Claude login)
+python -m pipeline write --contact 123    # draft one contact
+python -m pipeline write --writer ollama  # use the local Ollama model instead
 python -m pipeline push
 python -m pipeline stats
 python -m pipeline optimize

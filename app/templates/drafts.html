@@ -1,36 +1,48 @@
 {% extends "base.html" %}
 {% block main %}
-<h1>Drafts <span class="muted">{{ groups | length }} sequences awaiting review</span></h1>
-{% if groups %}
-<form class="toolbar" method="post" action="/drafts/approve-all">
-  <button class="primary" onclick="return confirm('Approve all {{ groups | length }} sequences?')">Approve all</button>
-</form>
+{% set ready = groups.values() | rejectattr("flagged") | list %}
+<h1>Drafts <span class="muted">{{ ready | length }} ready to review, {{ groups | length - ready | length }} flagged</span></h1>
+<div class="toolbar">
+  <form method="post" action="/drafts/write" style="display:inline">
+    {% if writing %}<button disabled>Writing drafts&hellip; (see Job health on Overview)</button>
+    {% else %}<button class="primary" {{ 'disabled' if not room }}>Write drafts ({{ room }} left today)</button>{% endif %}
+  </form>
+  {% if ready %}
+  <form method="post" action="/drafts/approve-all" style="display:inline">
+    <button onclick="return confirm('Approve all {{ ready | length }} sequences that passed their checks?')">Approve all passing</button>
+  </form>
+  {% endif %}
+  {% set r = last_runs.get('write') %}{% if r %}<span class="muted">Last write: {{ r.started_at | ts }}, {{ r.summary }}</span>{% endif %}
+</div>
 {% for cid, g in groups.items() %}
 <section class="seq panel">
   <header>
-    <div><b>{{ g.contact.full_name }}</b> <span class="muted">{{ g.contact.office }}, {{ g.contact.jurisdiction }} {{ g.contact.state }} &middot; {{ g.contact.email }}</span></div>
+    <div><b>{{ g.contact.full_name }}</b> <span class="muted">{{ g.contact.office }}, {{ g.contact.jurisdiction }} {{ g.contact.state }} &middot; {{ g.contact.email }} ({{ g.contact.verify_status }})</span>
+      {% if g.flagged %}<span class="bad">&middot; flagged: fix and save, or reject</span>{% endif %}</div>
     <div>
       <button class="danger" hx-post="/drafts/{{ cid }}/reject" hx-target="closest .seq" hx-swap="outerHTML">Reject</button>
-      <button class="primary" hx-post="/drafts/{{ cid }}/approve" hx-target="closest .seq" hx-swap="outerHTML">Approve</button>
+      {% if not g.flagged %}<button class="primary" hx-post="/drafts/{{ cid }}/approve" hx-target="closest .seq" hx-swap="outerHTML">Approve</button>{% endif %}
     </div>
   </header>
   {% for e in g.emails %}
   <div class="email">
     <form hx-post="/emails/{{ e.id }}" hx-target="find .saved">
-      <input name="subject" value="{{ e.subject or '' }}" placeholder="Subject{{ ' (follow-ups can reuse the thread)' if e.step > 1 }}">
-      <textarea name="body" rows="7">{{ e.body }}</textarea>
-      <button>Save edit</button> <span class="saved good"></span>
+      {% if e.step == 1 %}<input name="subject" value="{{ e.subject or '' }}" placeholder="Subject">
+      {% else %}<input type="hidden" name="subject" value="{{ e.subject or '' }}">{% endif %}
+      <textarea name="body" rows="12">{{ e.body }}</textarea>
+      <button>Save edit</button> <span class="saved muted"></span>
     </form>
     <div class="checks">
-      <div class="muted">Step {{ e.step }}</div>
-      <div class="{{ 'good' if e.words <= e.limit else 'bad' }}">{{ e.words }} / {{ e.limit }} words</div>
+      <div class="muted">Step {{ e.step }}{{ ' (same thread)' if e.step > 1 }} &middot; {{ e.writer or '' }}</div>
+      <div class="{{ 'good' if e.checks.words <= e.checks.limit else 'bad' }}">{{ e.checks.words }} / {{ e.checks.limit }} words</div>
       <div class="{{ 'good' if e.humanized else 'bad' }}">{{ 'humanized' if e.humanized else 'not humanized' }}</div>
+      {% for p in e.checks.problems if 'words, over' not in p and p != 'not humanized' %}<div class="bad">{{ p }}</div>
+      {% else %}{% if not e.checks.problems %}<div class="good">all checks pass</div>{% endif %}{% endfor %}
     </div>
   </div>
   {% endfor %}
 </section>
-{% endfor %}
 {% else %}
-<div class="panel empty">Nothing to review. The writer adds drafts here (Step 6).</div>
-{% endif %}
+<div class="panel empty">Nothing to review. Click "Write drafts" to draft sequences for verified contacts.</div>
+{% endfor %}
 {% endblock %}

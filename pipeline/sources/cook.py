@@ -1,5 +1,7 @@
 """Cook County Clerk: suburban Cook candidates for the April 6, 2027 consolidated election.
 The clerk's candidate-filing page loads this JSON feed; we read the feed directly."""
+import re
+
 from pipeline.sources import cache_raw, candidate, get
 
 PAGE = "https://www.cookcountyclerkil.gov/elections/results-and-election-data/election-results/candidate-filing"
@@ -17,7 +19,7 @@ def to_contact(f: dict) -> dict | None:
         return None
     school = "School" in (f.get("JurisdictionType") or "")
     return candidate(
-        full_name=" ".join(f["FullName"].split()), first_name=f.get("FirstName") or None,
+        full_name=" ".join(f["FullName"].split()), first_name=re.sub(r"(\s+[A-Za-z]\.?)+$", "", f.get("FirstName") or "").strip() or None,  # "JeTuan E." -> "JeTuan"
         office="School Board Member" if school and f["Office"] == "Board Member" else f["Office"],
         jurisdiction=f["Jurisdiction"], state="IL", election_date=ELECTION_DATE,
         filing_date=(f.get("FilingDateOriginal") or "")[:10] or None, source_url=PAGE)
