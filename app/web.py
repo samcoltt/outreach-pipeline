@@ -78,9 +78,9 @@ async def show_error(request: Request, exc: Exception):
 
 @app.get("/")
 def overview(request: Request):
-    # ponytail: counts come from fetched rows (Supabase caps a fetch at 1000); move to SQL counts past that
-    statuses = Counter(r["status"] for r in q("contacts").select("status").execute().data)
-    week = Counter(r["type"] for r in q("events").select("type").gte("occurred_at", ago(days=7)).execute().data)
+    # ponytail: pages through every row; swap for a SQL count view if this gets slow (50k+ rows)
+    statuses = Counter(r["status"] for r in db.all_rows(q("contacts").select("status").order("id")))
+    week = Counter(r["type"] for r in db.all_rows(q("events").select("type").gte("occurred_at", ago(days=7)).order("id")))
     midnight = datetime.now().astimezone().replace(hour=0, minute=0, second=0, microsecond=0).isoformat()
     sent_today = q("events").select("id", count="exact").eq("type", "sent").gte("occurred_at", midnight).limit(1).execute().count
     pending = q("emails").select("id", count="exact").eq("review_status", "pending").limit(1).execute().count

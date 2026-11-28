@@ -34,6 +34,16 @@ def select(table: str, limit: int = 1000, **filters) -> list[dict]:
     return _filtered(client().table(table).select("*"), filters).limit(limit).execute().data
 
 
+def all_rows(query, page: int = 1000) -> list[dict]:
+    """Every row of a select query, fetched 1000 at a time (Supabase's per-request cap)."""
+    out = []
+    while True:
+        batch = query.range(len(out), len(out) + page - 1).execute().data
+        out += batch
+        if len(batch) < page:
+            return out
+
+
 def insert(table: str, rows: dict | list[dict]) -> list[dict]:
     return client().table(table).insert(rows).execute().data
 

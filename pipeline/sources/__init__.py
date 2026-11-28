@@ -5,6 +5,8 @@
 
 run(name) does the shared work: polite HTTP, saving with dedupe, and the runs/sources bookkeeping.
 """
+import re
+import string
 import time
 from datetime import datetime, timezone
 from importlib import import_module
@@ -16,7 +18,7 @@ import httpx
 
 from pipeline import db
 
-NAMES = ["openstates"]
+NAMES = ["openstates", "cook", "chicago", "dupage", "will", "kane"]
 USER_AGENT = "Mozilla/5.0 (compatible; CapitalWebDesigns-research/1.0; +https://capitalwebdesigners.com/contact)"
 CACHE = Path(__file__).resolve().parents[2] / "cache"
 PER_HOST_GAP = 2.0  # seconds between requests to the same host (CLAUDE.md rule)
@@ -64,10 +66,43 @@ def get(url: str, headers: dict | None = None, **kw) -> httpx.Response:
     return r
 
 
-def cache_raw(source: str, name: str, text: str):
+def cache_raw(source: str, name: str, data: str | bytes):
     folder = CACHE / source / datetime.now().strftime("%Y-%m-%d")
     folder.mkdir(parents=True, exist_ok=True)
-    (folder / name).write_text(text, encoding="utf-8")
+    (folder / name).write_bytes(data if isinstance(data, bytes) else data.encode("utf-8"))
+
+
+FIELDS = ("full_name", "first_name", "office", "jurisdiction", "state", "contact_type", "election_date",
+          "filing_date", "email", "phone", "website_url", "source_url")
+SUFFIXES = {"jr", "jr.", "sr", "sr.", "ii", "iii", "iv"}
+
+
+def first_name(full: str) -> str:
+    """A quoted nickname wins ('Elizabeth "Beth" Wendt' -> Beth), else the first word."""
+    nick = re.search(r'["“](.+?)["”]', full)
+    return nick.group(1) if nick else full.split()[0]
+
+
+def last_name(full: str) -> str:
+    words = [w for w in re.sub(r'["“].+?["”]', "", full).replace(",", " ").split() if w.lower() not in SUFFIXES]
+    return words[-1] if words else full
+
+
+def tidy_name(name: str) -> str:
+    """'JEANETTE B TAYLOR' -> 'Jeanette B Taylor'. Leaves mixed-case names alone."""
+    name = " ".join(name.split())
+    if not name.isupper():
+        return name
+    return " ".join(w.upper() if w.lower() in {"ii", "iii", "iv"} else string.capwords(w.lower(), "-")
+                    for w in name.split())
+
+
+def candidate(**kw) -> dict:
+    """A contact dict with every standard key, so bulk writes line up."""
+    row = {k: kw.get(k) for k in FIELDS}
+    row["contact_type"] = kw.get("contact_type", "candidate")
+    row["first_name"] = row["first_name"] or first_name(row["full_name"])
+    return row
 
 
 def _count(source_id: int) -> int:
@@ -76,7 +111,8 @@ def _count(source_id: int) -> int:
 
 def save(contacts: list[dict], source_id: int) -> int:
     """Dedupe on email, or on name + jurisdiction + state when there's no email. Returns rows saved.
-    Only scraped fields are written, so status, verify_status and notes on existing rows are kept."""
+    Only scraped fields are written, and empty values never overwrite stored ones, so status,
+    verify_status, notes and anything enrichment found are kept."""
     stamp = now()
     for c in contacts:
         c.update(source_id=source_id, scraped_at=stamp, email=(c.get("email") or "").strip().lower() or None)
@@ -85,17 +121,21 @@ def save(contacts: list[dict], source_id: int) -> int:
     if by_email:
         db.upsert("contacts", by_email, on_conflict="email")
 
-    no_email = [c for c in contacts if not c["email"]]
+    no_email = list({(c["full_name"], c["jurisdiction"], c["state"]): c for c in contacts if not c["email"]}.values())
     if no_email:
-        existing = {(r["full_name"], r["jurisdiction"], r["state"]): r["id"] for r in
-                    db.client().table("contacts").select("id, full_name, jurisdiction, state")
-                    .is_("email", "null").eq("source_id", source_id).execute().data}
+        existing = {(r["full_name"], r["jurisdiction"], r["state"]): r for r in
+                    db.all_rows(db.client().table("contacts").select("*").eq("source_id", source_id).order("id"))}
+        new = []
         for c in no_email:
-            key = (c["full_name"], c["jurisdiction"], c["state"])
-            if key in existing:
-                db.update("contacts", c, id=existing[key])
-            else:
-                existing[key] = db.insert("contacts", c)[0]["id"]
+            old = existing.get((c["full_name"], c["jurisdiction"], c["state"]))
+            if not old:
+                new.append(c)
+                continue
+            changed = {k: v for k, v in c.items() if v is not None and k != "scraped_at" and str(old.get(k)) != str(v)}
+            if changed:
+                db.update("contacts", {**changed, "scraped_at": stamp}, id=old["id"])
+        for i in range(0, len(new), 500):
+            db.insert("contacts", new[i:i + 500])
     return len(by_email) + len(no_email)
 
 
@@ -104,11 +144,13 @@ def source_row(mod) -> dict:
     return rows[0] if rows else db.insert("sources", mod.SOURCE)[0]
 
 
-def run(name: str) -> str:
+def run(name: str, only_active: bool = False) -> str:
     if name not in NAMES:
         raise ValueError(f"Unknown source '{name}'. Known: {', '.join(NAMES)}")
     mod = import_module(f"pipeline.sources.{name}")
     src = source_row(mod)
+    if only_active and not src["active"]:
+        return f"{name}: skipped (inactive on the Sources page)"
     run_id = db.insert("runs", {"job": "scrape", "summary": f"{name}: running"})[0]["id"]
     try:
         before = _count(src["id"])

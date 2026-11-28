@@ -34,7 +34,9 @@ python -m app
 With the venv activated:
 ```
 python -m pipeline --help
-python -m pipeline scrape
+python -m pipeline scrape                 # all active sources
+python -m pipeline scrape --source cook   # just one
+python -m pipeline enrich --limit 100     # find campaign sites + public emails (Brave Search)
 python -m pipeline verify
 python -m pipeline write      # local only, uses your Claude login
 python -m pipeline push

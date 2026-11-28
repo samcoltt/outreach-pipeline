@@ -4,6 +4,7 @@ import argparse
 JOBS = {
     "scrape": "Pull candidates and officials from public sources",
     "verify": "Check email addresses (MX + MillionVerifier)",
+    "enrich": "Find campaign sites and public emails for contacts (Brave Search)",
     "write": "Draft and humanize email sequences (runs locally)",
     "push": "Send approved sequences to Instantly",
     "stats": "Pull replies, bounces and unsubscribes from Instantly",
@@ -17,12 +18,22 @@ def main():
     for name, help_text in JOBS.items():
         sub.add_parser(name, help=help_text)
     sub.choices["scrape"].add_argument("--source", help="one source module, e.g. openstates (default: all)")
+    sub.choices["enrich"].add_argument("--limit", type=int, default=100, help="max searches this run (default 100)")
     args = parser.parse_args()
 
     if args.job == "scrape":
         from pipeline import sources
+        failed = []
         for name in [args.source] if args.source else sources.NAMES:
-            print(sources.run(name))
+            try:
+                print(sources.run(name, only_active=not args.source))
+            except Exception as e:  # already logged to runs + sources.last_error; keep going
+                print(f"{name}: FAILED {e!r}")
+                failed.append(name)
+        raise SystemExit(1 if failed else 0)
+    elif args.job == "enrich":
+        from pipeline import enrich
+        print(enrich.run(limit=args.limit))
     else:
         print(f"'{args.job}' is not built yet.")
 
