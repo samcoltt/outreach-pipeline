@@ -18,7 +18,7 @@ import httpx
 
 from pipeline import db
 
-NAMES = ["openstates", "cook", "chicago", "dupage", "will", "kane"]
+NAMES = ["openstates", "cook", "chicago", "dupage", "will", "kane", "madison", "fortworth"]
 USER_AGENT = "Mozilla/5.0 (compatible; CapitalWebDesigns-research/1.0; +https://capitalwebdesigners.com/contact)"
 CACHE = Path(__file__).resolve().parents[2] / "cache"
 PER_HOST_GAP = 2.0  # seconds between requests to the same host (CLAUDE.md rule)
@@ -75,12 +75,16 @@ def cache_raw(source: str, name: str, data: str | bytes):
 FIELDS = ("full_name", "first_name", "office", "jurisdiction", "state", "contact_type", "election_date",
           "filing_date", "email", "phone", "website_url", "source_url")
 SUFFIXES = {"jr", "jr.", "sr", "sr.", "ii", "iii", "iv"}
+TITLES = {"dr", "mr", "mrs", "ms", "rev", "hon", "judge"}
 
 
 def first_name(full: str) -> str:
     """A quoted nickname wins ('Elizabeth "Beth" Wendt' -> Beth), else the first word."""
     nick = re.search(r'["“](.+?)["”]', full)
-    return nick.group(1) if nick else full.split()[0]
+    if nick:
+        return nick.group(1)
+    words = [w for w in full.split() if w.lower().rstrip(".") not in TITLES]
+    return (words or full.split())[0]
 
 
 def last_name(full: str) -> str:

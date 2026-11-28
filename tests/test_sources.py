@@ -1,5 +1,6 @@
 """Offline checks for the Illinois parsers and the email finder. Run: python -m tests.test_sources"""
 from pipeline.enrich import is_campaign_site, pick_email
+from pipeline.sources import fortworth, madison
 from pipeline.sources import chicago, cook, dupage, first_name, kane, tidy_name, will
 
 CHICAGO = """Mayor
@@ -44,6 +45,17 @@ KANE = """<table><tr><td><h2>CITY OF ELGIN</h2></td></tr>
 FOR MAYOR<br/>(Vote for ONE)</b></p></td></tr>
 <tr><td><p><b><a href="/ElectionWebsite/en-US/Candidates/Details/35189">Rose Martinez</a></b></p></td></tr></table>"""
 
+MADISON = """<main><h2>2027 Candidate Filings</h2><h2>Mayor</h2>
+<h3>Syed Abbas</h3><p>Declaration of Candidacy - filed</p>
+<h3>Satya Rhodes-Conway</h3><p>Declaration of Non-candidacy - filed</p>
+<h2>Madison Common Council</h2><h3>District 5</h3><h3>District 15</h3><h3>Ryan Koglin</h3><p>Campaign Finance Registration - filed</p>
+<h2>2026 Candidate Filings</h2><h2>Mayor</h2><h3>Old Person</h3><p>Declaration of Candidacy - filed</p></main>"""
+
+FORTWORTH = """<main><h1>2027 General Election District 6 Candidates</h1>
+<h3>Dr. Jane Q. Public</h3><h4>Election Filings</h4><table><tr><td>Appointment of Campaign Treasurer <a href="/files/a.pdf">PDF</a></td><td>Jul. 13, 2026</td><td>2027 General Election</td></tr></table>
+<h3>Dr. Jane Q. Public</h3><h4>Election Filings</h4><table><tr><td>Appointment of Campaign Treasurer <a href="/files/b.pdf">PDF</a></td><td>Nov. 17, 2025</td><td>2027 General Election</td></tr></table>
+<h3>Check Back For Updates</h3></main>"""
+
 
 def main():
     rows = chicago.parse(CHICAGO, "u")
@@ -75,6 +87,14 @@ def main():
     assert not is_campaign_site("https://www.d62.org/board/smith", "Jane Smith")
     assert pick_email(["info@wix.com", "jane@electjanesmith.com"], "https://electjanesmith.com", "Jane Smith") == "jane@electjanesmith.com"
     assert pick_email(["logo@2x.png"], "https://electjanesmith.com", "Jane Smith") is None
+    rows = madison.parse(MADISON)
+    assert [(r["full_name"], r["office"], r["jurisdiction"]) for r in rows] == [
+        ("Syed Abbas", "Mayor", "City of Madison"), ("Ryan Koglin", "Alder", "Madison District 15")], rows
+
+    rows = fortworth.parse(FORTWORTH, "https://www.fortworthtexas.gov/x/district-6-candidates-election-filings")
+    assert [(r["full_name"], r["first_name"], r["jurisdiction"], r["filing_date"], r["source_url"]) for r in rows] == [
+        ("Dr. Jane Q. Public", "Jane", "Fort Worth District 6", "2025-11-17", "https://www.fortworthtexas.gov/files/b.pdf")], rows
+
     print("PASS")
 
 
