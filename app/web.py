@@ -12,7 +12,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from pipeline import db, optimizer, sources as pipeline_sources, writer
+from pipeline import db, optimizer, sources as pipeline_sources, writer, records
 from pipeline.__main__ import JOBS
 
 HERE = Path(__file__).parent
@@ -154,7 +154,7 @@ def writing() -> bool:
 
 @app.get("/drafts")
 def drafts(request: Request):
-    rows = (q("emails").select("*, contacts(full_name, office, jurisdiction, state, email, verify_status)")
+    rows = (q("emails").select("*, contacts(full_name, office, jurisdiction, state, email, verify_status, email_source, notes)")
             .in_("review_status", ["pending", "flagged"]).order("contact_id").order("step").execute().data)
     groups = {}
     for e in rows:
@@ -162,7 +162,7 @@ def drafts(request: Request):
         g = groups.setdefault(e["contact_id"], {"contact": e["contacts"], "emails": [], "flagged": False})
         g["emails"].append(e)
         g["flagged"] |= e["review_status"] == "flagged"
-    return render(request, "drafts.html", groups=groups, writing=writing(),
+    return render(request, "drafts.html", groups=groups, unsure_tag=records.UNSURE, writing=writing(),
                   room=max(int(db.get_setting("daily_draft_limit") or 0) - writer.drafted_today(), 0))
 
 
@@ -178,7 +178,9 @@ def write_drafts():
 
 @app.post("/drafts/approve-all")
 def approve_all():
-    ids = list({e["contact_id"] for e in q("emails").select("contact_id").eq("review_status", "pending").execute().data})
+    rows = q("emails").select("contact_id, contacts(notes)").eq("review_status", "pending").execute().data
+    # Emails read from handwriting that Claude wasn't sure of are approved one at a time, after a look at the record.
+    ids = list({e["contact_id"] for e in rows if not records.unsure(e["contacts"])})
     if ids:
         q("emails").update({"review_status": "approved"}).eq("review_status", "pending").in_("contact_id", ids).execute()
         q("contacts").update({"status": "approved"}).in_("id", ids).execute()

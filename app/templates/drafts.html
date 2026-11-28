@@ -18,7 +18,9 @@
 <section class="seq panel">
   <header>
     <div><b>{{ g.contact.full_name }}</b> <span class="muted">{{ g.contact.office }}, {{ g.contact.jurisdiction }} {{ g.contact.state }} &middot; {{ g.contact.email }} ({{ g.contact.verify_status }})</span>
-      {% if g.flagged %}<span class="bad">&middot; flagged: fix and save, or reject</span>{% endif %}</div>
+      {% if g.flagged %}<span class="bad">&middot; flagged: fix and save, or reject</span>{% endif %}
+      {% if g.contact.email_source %}<div class="muted">Email from public record: <a href="{{ g.contact.email_source }}" target="_blank">{{ g.contact.email_source.rsplit('/', 1)[1] }}</a></div>{% endif %}
+      {% if g.contact.notes and g.contact.notes.startswith(unsure_tag) %}<div class="bad">{{ g.contact.notes }} (not included in "Approve all")</div>{% endif %}</div>
     <div>
       <button class="danger" hx-post="/drafts/{{ cid }}/reject" hx-target="closest .seq" hx-swap="outerHTML">Reject</button>
       {% if not g.flagged %}<button class="primary" hx-post="/drafts/{{ cid }}/approve" hx-target="closest .seq" hx-swap="outerHTML">Approve</button>{% endif %}

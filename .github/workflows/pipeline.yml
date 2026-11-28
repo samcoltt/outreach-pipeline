@@ -16,7 +16,7 @@ on:
       job:
         description: Job to run now
         type: choice
-        options: [daily, scrape, enrich, verify, push, stats, optimize]
+        options: [daily, scrape, enrich, records, verify, push, stats, optimize]
 
 permissions:
   contents: read
@@ -39,7 +39,7 @@ jobs:
             "0 13 * * 1")    job=optimize ;;
             *)               job="$CHOSEN" ;;
           esac
-          case "$job" in daily|scrape|enrich|verify|push|stats|optimize) ;; *) echo "unknown job '$job'"; exit 1 ;; esac
+          case "$job" in daily|scrape|enrich|records|verify|push|stats|optimize) ;; *) echo "unknown job '$job'"; exit 1 ;; esac
           echo "job=$job" >> "$GITHUB_OUTPUT"
           echo "### $job" >> "$GITHUB_STEP_SUMMARY"
 
@@ -66,7 +66,7 @@ jobs:
           if [ "$JOB" != daily ]; then python -m pipeline "$JOB" | tee -a "$GITHUB_STEP_SUMMARY"; exit; fi
           # In order. A failed step is reported but the later ones still run; the run fails at the end.
           failed=0
-          for step in "scrape" "enrich --limit 30" "verify"; do
+          for step in "scrape" "enrich --limit 30" "records" "verify"; do
             echo "#### $step" >> "$GITHUB_STEP_SUMMARY"
             python -m pipeline $step | tee -a "$GITHUB_STEP_SUMMARY" || failed=1
           done

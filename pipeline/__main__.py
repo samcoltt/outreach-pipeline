@@ -3,6 +3,7 @@ import argparse
 
 JOBS = {
     "scrape": "Pull candidates and officials from public sources",
+    "records": "Find emails in public records for candidates with no site (reads handwriting locally with Claude)",
     "verify": "Check email addresses (MX + MillionVerifier)",
     "enrich": "Website check: does each candidate have a campaign site? (Brave Search results only)",
     "write": "Draft and humanize email sequences (runs locally)",
@@ -44,6 +45,9 @@ def main():
     elif args.job == "enrich":
         from pipeline import enrich
         print(enrich.run(limit=args.limit))
+    elif args.job == "records":
+        from pipeline import records
+        print(records.run())
     elif args.job == "write":
         from pipeline import writer
         print(writer.run(limit=args.limit, contact=args.contact, writer=args.writer))
