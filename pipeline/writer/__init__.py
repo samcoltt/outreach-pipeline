@@ -7,7 +7,8 @@
 
 Drafts that pass every check are saved as 'pending' for review (or 'approved' if auto_approve is on).
 Drafts that fail are saved as 'flagged' with the reasons, and never reach the review queue as-is.
-If Claude hits your Pro usage limit mid-run, the rest of the run switches to Ollama.
+If Claude hits your Pro usage limit mid-run, the run stops; the remaining contacts wait for the next
+run. Ollama is used only if you pick it by hand (--writer ollama, or the writer setting).
 """
 import json
 import re
@@ -277,12 +278,10 @@ def run(limit: int | None = None, contact: int | None = None, writer: str | None
             angle = optimizer.choose(angles, stats, used)
             prompt = build_prompt(c, angle, settings)
             try:
-                try:
-                    seq, humanized = w.write(prompt)
-                except UsageLimit as e:
-                    notes.append(f"Claude Pro usage limit hit after {done} drafts, switched to Ollama ({e})")
-                    w = make_writer("ollama", settings)
-                    seq, humanized = w.write(prompt)
+                seq, humanized = w.write(prompt)
+            except UsageLimit as e:  # stop rather than fall back: drafts only come from Claude
+                notes.append(f"stopped: Claude Pro usage limit hit after {done} drafts; run again once it resets ({e})")
+                break
             except (ValueError, RuntimeError, subprocess.TimeoutExpired, httpx.HTTPError) as e:
                 failed += 1
                 notes.append(f"{c['full_name']}: {e!r}"[:200])

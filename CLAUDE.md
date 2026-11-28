@@ -27,7 +27,7 @@ Sam is a solo founder who builds with Claude Code. Explain choices in plain lang
 | Database | Supabase (Postgres) via supabase-py. The service-role key lives only in `.env` and GitHub secrets |
 | Scraping | httpx + BeautifulSoup; pdfplumber for PDFs; pandas/openpyxl for spreadsheets |
 | Email check | dnspython for the MX lookup, then the MillionVerifier API behind a swappable `Verifier` interface |
-| AI writing | Claude Code headless (`claude -p`) on Sam's Pro plan, run locally, with an Ollama local model as fallback, behind a swappable `Writer` interface |
+| AI writing | Claude Code headless (`claude -p`) on Sam's Pro plan, run locally. No automatic fallback: on a usage limit the run stops (Ollama only if Sam picks it by hand), behind a swappable `Writer` interface |
 | Humanizing | The humanizer skill (installed in Claude Code), applied to every draft |
 | Sending | Instantly API v2. The Growth plan has the API but **no webhooks**, so stats are pulled on a schedule |
 | Dashboard | A local app: FastAPI + Jinja2 + HTMX, opened in its own desktop window with pywebview. No React, no Node |
