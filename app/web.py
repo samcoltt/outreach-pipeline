@@ -1,0 +1,186 @@
+"""Dashboard routes. Every page reads Supabase live."""
+import html
+from collections import Counter
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from urllib.parse import parse_qs
+
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
+from fastapi.templating import Jinja2Templates
+
+from pipeline import db
+from pipeline.__main__ import JOBS
+
+HERE = Path(__file__).parent
+app = FastAPI()
+app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
+templates = Jinja2Templates(directory=HERE / "templates")
+
+STATUSES = ["new", "queued", "drafted", "approved", "in_instantly", "replied", "interested", "won", "lost", "do_not_contact"]
+VERIFY = ["unverified", "valid", "invalid", "catch_all", "unknown"]
+TYPES = ["candidate", "officeholder"]
+WORD_LIMITS = {1: 120, 2: 80, 3: 80}
+CHOICES = {"auto_approve": ["false", "true"], "instantly_enabled": ["false", "true"], "kill_switch": ["off", "on"]}
+LONG_TEXT = {"footer_address", "offer_text"}
+
+
+def ts(value):
+    if not value:
+        return ""
+    return datetime.fromisoformat(value).astimezone().strftime("%b %d %H:%M")
+
+
+templates.env.filters["ts"] = ts
+
+
+def q(table):
+    return db.client().table(table)
+
+
+def ago(**kw):
+    return (datetime.now(timezone.utc) - timedelta(**kw)).isoformat()
+
+
+def render(request: Request, name: str, **ctx):
+    settings = {r["key"]: r["value"] for r in db.select("settings")}
+    last_runs = {}
+    for r in q("runs").select("*").order("started_at", desc=True).limit(200).execute().data:
+        last_runs.setdefault(r["job"], r)
+    return templates.TemplateResponse(request, name, {
+        "page": name.removesuffix(".html"), "settings": settings, "last_runs": last_runs, "jobs": JOBS, **ctx})
+
+
+async def form(request: Request) -> dict:
+    # stdlib parsing, so FastAPI doesn't need the python-multipart package
+    return {k: v[0] for k, v in parse_qs((await request.body()).decode(), keep_blank_values=True).items()}
+
+
+def back(url: str):
+    return RedirectResponse(url, status_code=303)
+
+
+@app.middleware("http")
+async def same_origin_posts(request: Request, call_next):
+    # A web page open in your normal browser could otherwise POST to localhost and flip settings.
+    origin = request.headers.get("origin")
+    if request.method == "POST" and origin and origin != f"{request.url.scheme}://{request.url.netloc}":
+        return HTMLResponse("Blocked cross-site request", 403)
+    return await call_next(request)
+
+
+@app.exception_handler(Exception)
+async def show_error(request: Request, exc: Exception):
+    return HTMLResponse(f"<body style='background:#131722;color:#F23645;font:13px Segoe UI,sans-serif;padding:24px'>"
+                        f"<b>Something broke:</b><pre>{html.escape(repr(exc))}</pre></body>", 500)
+
+
+@app.get("/")
+def overview(request: Request):
+    # ponytail: counts come from fetched rows (Supabase caps a fetch at 1000); move to SQL counts past that
+    statuses = Counter(r["status"] for r in q("contacts").select("status").execute().data)
+    week = Counter(r["type"] for r in q("events").select("type").gte("occurred_at", ago(days=7)).execute().data)
+    midnight = datetime.now().astimezone().replace(hour=0, minute=0, second=0, microsecond=0).isoformat()
+    sent_today = q("events").select("id", count="exact").eq("type", "sent").gte("occurred_at", midnight).limit(1).execute().count
+    pending = q("emails").select("id", count="exact").eq("review_status", "pending").limit(1).execute().count
+    sent = week["sent"]
+    rates = {k: (f"{week[k] / sent:.1%}" if sent else "-") for k in ("reply", "positive_reply", "bounce", "unsubscribe")}
+    return render(request, "overview.html", statuses=statuses, all_statuses=STATUSES, week=week, rates=rates,
+                  bounce_high=sent >= 50 and week["bounce"] / sent > 0.02, sent_today=sent_today or 0, pending=pending or 0)
+
+
+@app.get("/contacts")
+def contacts(request: Request):
+    f = {k: request.query_params[k].strip() for k in ("state", "contact_type", "status", "verify_status")
+         if request.query_params.get(k, "").strip()}
+    query = q("contacts").select("id, full_name, office, jurisdiction, state, contact_type, email, verify_status, status, election_date")
+    for k, v in f.items():
+        query = query.eq(k, v.upper() if k == "state" else v)
+    rows = query.order("id", desc=True).limit(1000).execute().data
+    return render(request, "contacts.html", rows=rows, f=f, types=TYPES, statuses=STATUSES, verify=VERIFY)
+
+
+@app.get("/contacts/{cid}")
+def contact_detail(request: Request, cid: int):
+    found = db.select("contacts", id=cid)
+    if not found:
+        raise HTTPException(404)
+    emails = q("emails").select("*").eq("contact_id", cid).order("step").execute().data
+    events = q("events").select("*").eq("contact_id", cid).order("occurred_at", desc=True).execute().data
+    return templates.TemplateResponse(request, "contact_drawer.html", {"c": found[0], "emails": emails, "events": events})
+
+
+@app.get("/sources")
+def sources(request: Request):
+    return render(request, "sources.html", rows=q("sources").select("*").order("state").order("name").execute().data)
+
+
+@app.get("/drafts")
+def drafts(request: Request):
+    rows = (q("emails").select("*, contacts(full_name, office, jurisdiction, state, email)")
+            .eq("review_status", "pending").order("contact_id").order("step").execute().data)
+    groups = {}
+    for e in rows:
+        e["words"], e["limit"] = len(e["body"].split()), WORD_LIMITS[e["step"]]
+        groups.setdefault(e["contact_id"], {"contact": e["contacts"], "emails": []})["emails"].append(e)
+    return render(request, "drafts.html", groups=groups)
+
+
+@app.post("/drafts/approve-all")
+def approve_all():
+    ids = list({e["contact_id"] for e in q("emails").select("contact_id").eq("review_status", "pending").execute().data})
+    if ids:
+        q("emails").update({"review_status": "approved"}).eq("review_status", "pending").in_("contact_id", ids).execute()
+        q("contacts").update({"status": "approved"}).in_("id", ids).execute()
+    return back("/drafts")
+
+
+@app.post("/drafts/{cid}/{action}")
+def review_sequence(cid: int, action: str):
+    new = {"approve": "approved", "reject": "rejected"}.get(action)
+    if not new:
+        raise HTTPException(404)
+    q("emails").update({"review_status": new}).eq("contact_id", cid).eq("review_status", "pending").execute()
+    if new == "approved":
+        db.update("contacts", {"status": "approved"}, id=cid)
+    return HTMLResponse("")  # HTMX swaps the sequence out of the queue
+
+
+@app.post("/emails/{eid}")
+async def edit_email(request: Request, eid: int):
+    data = await form(request)
+    db.update("emails", {"subject": data.get("subject", ""), "body": data["body"]}, id=eid)
+    return HTMLResponse("Saved")
+
+
+@app.get("/angles")
+def angles(request: Request):
+    variants = q("variants").select("*").order("created_at", desc=True).execute().data
+    counts = Counter((e["variant_id"], e["type"]) for e in
+                     q("events").select("variant_id, type").not_.is_("variant_id", "null").execute().data)
+    return render(request, "angles.html", variants=variants, stat=lambda vid, t: counts[(vid, t)])
+
+
+@app.post("/angles/{vid}/{action}")
+def review_angle(vid: int, action: str):
+    new = {"approve": "approved", "reject": "retired"}.get(action)
+    if not new:
+        raise HTTPException(404)
+    db.update("variants", {"status": new}, id=vid, status="proposed")
+    return back("/angles")
+
+
+@app.get("/settings")
+def settings_page(request: Request):
+    return render(request, "settings.html", choices=CHOICES, long_text=LONG_TEXT, saved="saved" in request.query_params)
+
+
+@app.post("/settings")
+async def save_settings(request: Request):
+    data = await form(request)
+    known = {r["key"] for r in db.select("settings")}
+    rows = [{"key": k, "value": v.strip()} for k, v in data.items() if k in known]
+    if rows:
+        db.upsert("settings", rows, on_conflict="key")
+    return back("/settings?saved")

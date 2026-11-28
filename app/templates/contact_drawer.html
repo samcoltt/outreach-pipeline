@@ -1,0 +1,30 @@
+<div class="drawer-head">
+  <h1>{{ c.full_name }}</h1>
+  <button onclick="document.getElementById('drawer').innerHTML=''">Close</button>
+</div>
+<dl class="kv">
+  {% for k in ["office", "jurisdiction", "state", "contact_type", "email", "phone", "website_url", "has_good_website",
+               "election_date", "filing_date", "verify_status", "verified_at", "status", "source_url", "scraped_at", "notes"] %}
+  <dt>{{ k.replace('_', ' ') }}</dt>
+  <dd>{% if k.endswith('_at') %}{{ c[k] | ts }}{% elif c[k] is none %}<span class="muted">-</span>{% else %}{{ c[k] }}{% endif %}</dd>
+  {% endfor %}
+</dl>
+
+<h2>Emails</h2>
+{% for e in emails %}
+<div class="muted">Step {{ e.step }} &middot; {{ e.review_status }}{% if e.sent_at %} &middot; sent {{ e.sent_at | ts }}{% endif %}</div>
+<div><b>{{ e.subject or '(no subject)' }}</b></div>
+<div class="body">{{ e.body }}</div>
+{% else %}
+<div class="muted">No emails drafted yet.</div>
+{% endfor %}
+
+<h2>Events</h2>
+{% if events %}
+<table class="grid">
+  <thead><tr><th>When</th><th>Type</th></tr></thead>
+  <tbody>{% for ev in events %}<tr><td>{{ ev.occurred_at | ts }}</td><td>{{ ev.type }}</td></tr>{% endfor %}</tbody>
+</table>
+{% else %}
+<div class="muted">No events yet.</div>
+{% endif %}

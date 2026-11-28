@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block main %}
+<h1>Settings {% if saved %}<span class="good" style="font-size:13px">Saved</span>{% endif %}</h1>
+<form class="form" method="post" action="/settings">
+  {% for key, value in settings | dictsort %}
+  <label>
+    <span>{{ key.replace('_', ' ') | capitalize }}</span>
+    {% if key in choices %}
+      <select name="{{ key }}">{% for o in choices[key] %}<option {{ 'selected' if value == o }}>{{ o }}</option>{% endfor %}</select>
+    {% elif key in long_text %}
+      <textarea name="{{ key }}" rows="3">{{ value or '' }}</textarea>
+    {% else %}
+      <input name="{{ key }}" value="{{ value or '' }}">
+    {% endif %}
+  </label>
+  {% endfor %}
+  <button class="primary">Save</button>
+</form>
+{% endblock %}

@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% block main %}
+<h1>Drafts <span class="muted">{{ groups | length }} sequences awaiting review</span></h1>
+{% if groups %}
+<form class="toolbar" method="post" action="/drafts/approve-all">
+  <button class="primary" onclick="return confirm('Approve all {{ groups | length }} sequences?')">Approve all</button>
+</form>
+{% for cid, g in groups.items() %}
+<section class="seq panel">
+  <header>
+    <div><b>{{ g.contact.full_name }}</b> <span class="muted">{{ g.contact.office }}, {{ g.contact.jurisdiction }} {{ g.contact.state }} &middot; {{ g.contact.email }}</span></div>
+    <div>
+      <button class="danger" hx-post="/drafts/{{ cid }}/reject" hx-target="closest .seq" hx-swap="outerHTML">Reject</button>
+      <button class="primary" hx-post="/drafts/{{ cid }}/approve" hx-target="closest .seq" hx-swap="outerHTML">Approve</button>
+    </div>
+  </header>
+  {% for e in g.emails %}
+  <div class="email">
+    <form hx-post="/emails/{{ e.id }}" hx-target="find .saved">
+      <input name="subject" value="{{ e.subject or '' }}" placeholder="Subject{{ ' (follow-ups can reuse the thread)' if e.step > 1 }}">
+      <textarea name="body" rows="7">{{ e.body }}</textarea>
+      <button>Save edit</button> <span class="saved good"></span>
+    </form>
+    <div class="checks">
+      <div class="muted">Step {{ e.step }}</div>
+      <div class="{{ 'good' if e.words <= e.limit else 'bad' }}">{{ e.words }} / {{ e.limit }} words</div>
+      <div class="{{ 'good' if e.humanized else 'bad' }}">{{ 'humanized' if e.humanized else 'not humanized' }}</div>
+    </div>
+  </div>
+  {% endfor %}
+</section>
+{% endfor %}
+{% else %}
+<div class="panel empty">Nothing to review. The writer adds drafts here (Step 6).</div>
+{% endif %}
+{% endblock %}

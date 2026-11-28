@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block main %}
+<h1>Sources <span class="muted">{{ rows | length }}</span></h1>
+{% if rows %}
+<div class="toolbar"><input class="filter" data-table="sources" placeholder="Filter rows"></div>
+<div class="panel">
+  <table class="grid" id="sources">
+    <thead><tr><th>State</th><th>Name</th><th>Kind</th><th>Active</th><th>Last run</th><th class="num">Count</th><th>Error</th><th>Notes</th><th></th></tr></thead>
+    <tbody>
+    {% for s in rows %}
+      <tr>
+        <td>{{ s.state }}</td><td>{% if s.url %}<a href="{{ s.url }}" target="_blank">{{ s.name }}</a>{% else %}{{ s.name }}{% endif %}</td>
+        <td>{{ s.kind }}</td><td>{{ 'yes' if s.active else 'no' }}</td>
+        <td>{{ s.last_run_at | ts or 'never' }}</td><td class="num">{{ s.last_count if s.last_count is not none }}</td>
+        <td class="wrap bad">{{ s.last_error or '' }}</td><td class="wrap muted">{{ s.notes or '' }}</td>
+        <td><button disabled title="Scrapers arrive in Step 3">Run now</button></td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% else %}
+<div class="panel empty">No sources yet. The first one is added in Step 3.</div>
+{% endif %}
+{% endblock %}

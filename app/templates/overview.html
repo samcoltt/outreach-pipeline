@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% block main %}
+<h1>Overview</h1>
+
+{% if settings.kill_switch == 'on' %}<div class="alert">Kill switch is on. Sending is paused.</div>{% endif %}
+{% if bounce_high %}<div class="alert">Bounce rate over the last 7 days is {{ rates.bounce }}, above the 2% limit.</div>{% endif %}
+{% for job, r in last_runs.items() if r.ok == false %}
+<div class="alert">Last {{ job }} run failed ({{ r.started_at | ts }}): {{ r.summary }}</div>
+{% endfor %}
+
+<h2>Contacts by status</h2>
+<div class="cards">
+  {% for s in all_statuses %}
+  <div class="card panel"><div class="n">{{ statuses[s] }}</div><div class="l">{{ s }}</div></div>
+  {% endfor %}
+</div>
+
+<h2>Today</h2>
+<div class="cards">
+  <div class="card panel"><div class="n">{{ pending }}</div><div class="l">drafts awaiting review</div></div>
+  <div class="card panel"><div class="n">{{ sent_today }}</div><div class="l">emails sent</div></div>
+</div>
+
+<h2>Last 7 days</h2>
+<div class="cards">
+  <div class="card panel"><div class="n">{{ week.sent }}</div><div class="l">sent</div></div>
+  <div class="card panel"><div class="n">{{ rates.reply }}</div><div class="l">reply rate</div></div>
+  <div class="card panel"><div class="n">{{ rates.positive_reply }}</div><div class="l">positive reply rate</div></div>
+  <div class="card panel"><div class="n {{ 'bad' if bounce_high }}">{{ rates.bounce }}</div><div class="l">bounce rate</div></div>
+  <div class="card panel"><div class="n">{{ rates.unsubscribe }}</div><div class="l">unsubscribe rate</div></div>
+</div>
+
+<h2>Job health</h2>
+<div class="panel">
+  <table class="grid">
+    <thead><tr><th>Job</th><th>Last run</th><th>Finished</th><th>Result</th><th>Summary</th></tr></thead>
+    <tbody>
+    {% for job in jobs %}{% set r = last_runs.get(job) %}
+      <tr>
+        <td>{{ job }}</td>
+        <td>{{ r.started_at | ts if r else 'never' }}</td>
+        <td>{{ r.finished_at | ts if r }}</td>
+        <td>{% if r and r.ok %}<span class="good">ok</span>{% elif r and r.ok == false %}<span class="bad">failed</span>{% elif r %}running{% endif %}</td>
+        <td class="wrap muted">{{ r.summary if r and r.summary }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}
