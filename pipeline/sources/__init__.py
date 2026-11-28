@@ -18,7 +18,7 @@ import httpx
 
 from pipeline import db
 
-NAMES = ["openstates", "cook", "chicago", "dupage", "will", "kane", "madison", "fortworth"]
+NAMES = ["openstates", "cook", "chicago", "dupage", "will", "kane", "madison", "fortworth", "dane"]
 USER_AGENT = "Mozilla/5.0 (compatible; CapitalWebDesigns-research/1.0; +https://capitalwebdesigners.com/contact)"
 CACHE = Path(__file__).resolve().parents[2] / "cache"
 PER_HOST_GAP = 2.0  # seconds between requests to the same host (CLAUDE.md rule)

@@ -1,6 +1,10 @@
 """Offline checks for the Illinois parsers and the email finder. Run: python -m tests.test_sources"""
 from pipeline.enrich import is_campaign_site, pick_email
-from pipeline.sources import fortworth, madison
+import io
+
+import docx
+
+from pipeline.sources import dane, fortworth, madison
 from pipeline.sources import chicago, cook, dupage, first_name, kane, tidy_name, will
 
 CHICAGO = """Mayor
@@ -94,6 +98,15 @@ def main():
     rows = fortworth.parse(FORTWORTH, "https://www.fortworthtexas.gov/x/district-6-candidates-election-filings")
     assert [(r["full_name"], r["first_name"], r["jurisdiction"], r["filing_date"], r["source_url"]) for r in rows] == [
         ("Dr. Jane Q. Public", "Jane", "Fort Worth District 6", "2025-11-17", "https://www.fortworthtexas.gov/files/b.pdf")], rows
+
+    doc = docx.Document()
+    t = doc.add_table(rows=2, cols=2)
+    t.cell(0, 0).text, t.cell(0, 1).text, t.cell(1, 0).text = "OFFICE", "CANDIDATE", "Sheriff"
+    t.cell(1, 1).text = "Kalvin D. Barrett (I)\nDemocratic Party\nTown of Bristol\n\nJack W. Ordman\nDemocratic Party\nCity of Madison"
+    buf = io.BytesIO()
+    doc.save(buf)
+    rows = dane.parse(buf.getvalue(), "u")
+    assert [(r["full_name"], r["office"]) for r in rows] == [("Kalvin D. Barrett", "Sheriff"), ("Jack W. Ordman", "Sheriff")], rows
 
     print("PASS")
 
