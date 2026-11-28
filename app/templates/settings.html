@@ -2,7 +2,7 @@
 {% block main %}
 <h1>Settings {% if saved %}<span class="good" style="font-size:13px">Saved</span>{% endif %}</h1>
 <form class="form" method="post" action="/settings">
-  {% for key, value in settings | dictsort %}
+  {% for key, value in settings | dictsort if key not in hidden %}
   <label>
     <span>{{ key.replace('_', ' ') | capitalize }}</span>
     {% if key in choices %}

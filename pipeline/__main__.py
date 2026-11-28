@@ -31,6 +31,9 @@ def main():
                 print(f"{name}: FAILED {e!r}")
                 failed.append(name)
         raise SystemExit(1 if failed else 0)
+    elif args.job == "verify":
+        from pipeline import verify
+        print(verify.run())
     elif args.job == "enrich":
         from pipeline import enrich
         print(enrich.run(limit=args.limit))

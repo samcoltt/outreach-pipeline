@@ -79,14 +79,16 @@ async def show_error(request: Request, exc: Exception):
 @app.get("/")
 def overview(request: Request):
     # ponytail: pages through every row; swap for a SQL count view if this gets slow (50k+ rows)
-    statuses = Counter(r["status"] for r in db.all_rows(q("contacts").select("status").order("id")))
+    rows = db.all_rows(q("contacts").select("status, verify_status, email").order("id"))
+    statuses = Counter(r["status"] for r in rows)
+    verify = Counter(r["verify_status"] if r["email"] else "no email" for r in rows)
     week = Counter(r["type"] for r in db.all_rows(q("events").select("type").gte("occurred_at", ago(days=7)).order("id")))
     midnight = datetime.now().astimezone().replace(hour=0, minute=0, second=0, microsecond=0).isoformat()
     sent_today = q("events").select("id", count="exact").eq("type", "sent").gte("occurred_at", midnight).limit(1).execute().count
     pending = q("emails").select("id", count="exact").eq("review_status", "pending").limit(1).execute().count
     sent = week["sent"]
     rates = {k: (f"{week[k] / sent:.1%}" if sent else "-") for k in ("reply", "positive_reply", "bounce", "unsubscribe")}
-    return render(request, "overview.html", statuses=statuses, all_statuses=STATUSES, week=week, rates=rates,
+    return render(request, "overview.html", statuses=statuses, all_statuses=STATUSES, verify=verify, all_verify=VERIFY, week=week, rates=rates,
                   bounce_high=sent >= 50 and week["bounce"] / sent > 0.02, sent_today=sent_today or 0, pending=pending or 0)
 
 
@@ -185,7 +187,7 @@ def review_angle(vid: int, action: str):
 
 @app.get("/settings")
 def settings_page(request: Request):
-    return render(request, "settings.html", choices=CHOICES, long_text=LONG_TEXT, saved="saved" in request.query_params)
+    return render(request, "settings.html", hidden={"verify_used_today"}, choices=CHOICES, long_text=LONG_TEXT, saved="saved" in request.query_params)
 
 
 @app.post("/settings")

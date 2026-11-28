@@ -15,6 +15,13 @@
   {% endfor %}
 </div>
 
+<h2>Email verification</h2>
+<div class="cards">
+  {% for s in all_verify + ["no email"] %}
+  <div class="card panel"><div class="n {{ 'good' if s == 'valid' else 'bad' if s == 'invalid' }}">{{ verify[s] }}</div><div class="l">{{ s }}</div></div>
+  {% endfor %}
+</div>
+
 <h2>Today</h2>
 <div class="cards">
   <div class="card panel"><div class="n">{{ pending }}</div><div class="l">drafts awaiting review</div></div>
