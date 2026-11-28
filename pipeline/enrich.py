@@ -66,6 +66,16 @@ def reserve_search():
     db.set_setting("brave_searches", json.dumps(log))
 
 
+def month_spent(headers) -> bool:
+    """Brave's counts are "per-second, per-month". A monthly limit of 0 means the plan has no fixed quota
+    (pay-as-you-go credits), so only our 999 counter applies. A real quota that's used up stops us too."""
+    def month(name):
+        parts = (headers.get(name) or "").split(",")
+        return int(parts[1]) if len(parts) > 1 and parts[1].strip().isdigit() else None
+    limit, left = month("X-RateLimit-Limit"), month("X-RateLimit-Remaining")
+    return bool(limit) and left is not None and left <= 0
+
+
 def search(full_name: str, jurisdiction: str, state: str, key: str) -> list[str]:
     reserve_search()
     words = re.sub(r'["“].+?["”]', "", full_name).split()
@@ -73,9 +83,7 @@ def search(full_name: str, jurisdiction: str, state: str, key: str) -> list[str]
     r = httpx.get(BRAVE, params={"q": q, "count": 10}, timeout=30,
                   headers={"X-Subscription-Token": key, "Accept": "application/json"})
     r.raise_for_status()
-    # Brave's own count, "per-second, per-month" remaining. If it says the month is spent, stop too.
-    left = r.headers.get("X-RateLimit-Remaining", "").split(",")
-    if len(left) > 1 and left[1].strip().isdigit() and int(left[1]) <= 0:
+    if month_spent(r.headers):
         raise LimitReached("Brave reports this month's free searches are used up")
     time.sleep(1.1)  # free plan: 1 query per second
     return [x["url"] for x in r.json().get("web", {}).get("results", [])]

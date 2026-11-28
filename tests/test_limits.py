@@ -32,6 +32,9 @@ def main():
             pass
         assert enrich.searches_used() == 999
         print("Brave stops at 999 searches in 31 days.")
+        assert not enrich.month_spent({"X-RateLimit-Limit": "50, 0", "X-RateLimit-Remaining": "49, 0"}), "0 = no fixed quota"
+        assert enrich.month_spent({"X-RateLimit-Limit": "1, 2000", "X-RateLimit-Remaining": "0, 0"})
+        assert not enrich.month_spent({"X-RateLimit-Limit": "1, 2000", "X-RateLimit-Remaining": "0, 1500"})
     finally:
         db.set_setting("brave_searches", old or "{}")
 
