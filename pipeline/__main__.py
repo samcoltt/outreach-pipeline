@@ -4,7 +4,7 @@ import argparse
 JOBS = {
     "scrape": "Pull candidates and officials from public sources",
     "verify": "Check email addresses (MX + MillionVerifier)",
-    "enrich": "Find campaign sites and public emails for contacts (Brave Search)",
+    "enrich": "Website check: does each candidate have a campaign site? (Brave Search results only)",
     "write": "Draft and humanize email sequences (runs locally)",
     "push": "Send approved sequences to Instantly",
     "stats": "Pull replies, bounces and unsubscribes from Instantly",
@@ -18,7 +18,7 @@ def main():
     for name, help_text in JOBS.items():
         sub.add_parser(name, help=help_text)
     sub.choices["scrape"].add_argument("--source", help="one source module, e.g. openstates (default: all)")
-    sub.choices["enrich"].add_argument("--limit", type=int, default=100, help="max searches this run (default 100)")
+    sub.choices["enrich"].add_argument("--limit", type=int, default=30, help="max searches this run (default 30, ~999 a month)")
     w = sub.choices["write"]
     w.add_argument("--limit", type=int, help="max sequences this run (default: what's left of daily_draft_limit)")
     w.add_argument("--contact", type=int, help="draft one contact by id")

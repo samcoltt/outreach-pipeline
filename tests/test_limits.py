@@ -37,7 +37,7 @@ def main():
 
     verify._mx["gmail.com"] = True
     emails = [f"limit-test-{i}@gmail.com" for i in range(3)]
-    rows = db.insert("contacts", [{"full_name": f"Limit Test {i}", "contact_type": "candidate", "email": e}
+    rows = db.insert("contacts", [{"full_name": f"Limit Test {i}", "contact_type": "candidate", "email": e, "has_good_website": False}
                                   for i, e in enumerate(emails)])
     old_used = db.get_setting("verify_used_today")
     try:

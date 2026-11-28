@@ -6,8 +6,7 @@ name: pipeline
 
 on:
   schedule:
-    - cron: "0 11 * * *"     # scrape     daily        5:00 am CT
-    - cron: "0 12 * * *"     # verify     daily        6:00 am CT
+    - cron: "0 11 * * *"     # daily: scrape -> website check -> verify   5:00 am CT
     - cron: "30 13 * * 1-5"  # push       weekdays     7:30 am CT
     - cron: "0 14 * * *"     # stats      twice daily  8:00 am CT
     - cron: "0 23 * * *"     # stats                   5:00 pm CT
@@ -17,7 +16,7 @@ on:
       job:
         description: Job to run now
         type: choice
-        options: [scrape, verify, push, stats, optimize]
+        options: [daily, scrape, enrich, verify, push, stats, optimize]
 
 permissions:
   contents: read
@@ -34,14 +33,13 @@ jobs:
           CHOSEN: ${{ inputs.job }}
         run: |
           case "$SCHEDULE" in
-            "0 11 * * *")    job=scrape ;;
-            "0 12 * * *")    job=verify ;;
+            "0 11 * * *")    job=daily ;;
             "30 13 * * 1-5") job=push ;;
             "0 14 * * *"|"0 23 * * *") job=stats ;;
             "0 13 * * 1")    job=optimize ;;
             *)               job="$CHOSEN" ;;
           esac
-          case "$job" in scrape|verify|push|stats|optimize) ;; *) echo "unknown job '$job'"; exit 1 ;; esac
+          case "$job" in daily|scrape|enrich|verify|push|stats|optimize) ;; *) echo "unknown job '$job'"; exit 1 ;; esac
           echo "job=$job" >> "$GITHUB_OUTPUT"
           echo "### $job" >> "$GITHUB_STEP_SUMMARY"
 
@@ -61,6 +59,15 @@ jobs:
           OPENSTATES_API_KEY: ${{ secrets.OPENSTATES_API_KEY }}
           MILLIONVERIFIER_API_KEY: ${{ secrets.MILLIONVERIFIER_API_KEY }}
           INSTANTLY_API_KEY: ${{ secrets.INSTANTLY_API_KEY }}
+          BRAVE_API_KEY: ${{ secrets.BRAVE_API_KEY }}
           JOB: ${{ steps.pick.outputs.job }}
         shell: bash  # -eo pipefail, so a failing job still fails the run through tee
-        run: python -m pipeline "$JOB" | tee -a "$GITHUB_STEP_SUMMARY"
+        run: |
+          if [ "$JOB" != daily ]; then python -m pipeline "$JOB" | tee -a "$GITHUB_STEP_SUMMARY"; exit; fi
+          # In order. A failed step is reported but the later ones still run; the run fails at the end.
+          failed=0
+          for step in "scrape" "enrich --limit 30" "verify"; do
+            echo "#### $step" >> "$GITHUB_STEP_SUMMARY"
+            python -m pipeline $step | tee -a "$GITHUB_STEP_SUMMARY" || failed=1
+          done
+          exit $failed

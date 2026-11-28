@@ -20,9 +20,11 @@ app = FastAPI()
 app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
 templates = Jinja2Templates(directory=HERE / "templates")
 
-STATUSES = ["new", "queued", "drafted", "approved", "in_instantly", "replied", "interested", "won", "lost", "do_not_contact"]
+STATUSES = ["new", "skipped_has_site", "no_public_email", "queued", "drafted", "approved", "in_instantly", "replied", "interested", "won", "lost", "do_not_contact"]
 VERIFY = ["unverified", "valid", "invalid", "catch_all", "unknown"]
 TYPES = ["candidate", "officeholder"]
+WEBSITE = {"has site": ("eq", True), "no site": ("eq", False), "not checked": ("is_", "null")}
+HAS_EMAIL = {"has email": ("not_is", "null"), "no email": ("is_", "null")}
 CHOICES = {"writer": ["claude", "ollama"], "auto_approve": ["false", "true"], "instantly_enabled": ["false", "true"], "kill_switch": ["off", "on"]}
 LONG_TEXT = {"footer_address", "offer_text"}
 
@@ -80,8 +82,15 @@ async def show_error(request: Request, exc: Exception):
 @app.get("/")
 def overview(request: Request):
     # ponytail: pages through every row; swap for a SQL count view if this gets slow (50k+ rows)
-    rows = db.all_rows(q("contacts").select("status, verify_status, email").order("id"))
+    rows = db.all_rows(q("contacts").select("status, verify_status, email, contact_type, has_good_website").order("id"))
     statuses = Counter(r["status"] for r in rows)
+    cands = [r for r in rows if r["contact_type"] == "candidate"]
+    no_site = [r for r in cands if r["has_good_website"] is False]
+    funnel = [("candidates scraped", len(cands)),
+              ("website checked", sum(r["has_good_website"] is not None for r in cands)),
+              ("no website", len(no_site)),
+              ("email found", sum(bool(r["email"]) for r in no_site)),
+              ("verified", sum(r["verify_status"] == "valid" for r in no_site if r["email"]))]
     verify = Counter(r["verify_status"] if r["email"] else "no email" for r in rows)
     week = Counter(r["type"] for r in db.all_rows(q("events").select("type").gte("occurred_at", ago(days=7)).order("id")))
     midnight = datetime.now().astimezone().replace(hour=0, minute=0, second=0, microsecond=0).isoformat()
@@ -89,7 +98,7 @@ def overview(request: Request):
     pending = q("emails").select("id", count="exact").eq("review_status", "pending").limit(1).execute().count
     sent = week["sent"]
     rates = {k: (f"{week[k] / sent:.1%}" if sent else "-") for k in ("reply", "positive_reply", "bounce", "unsubscribe")}
-    return render(request, "overview.html", statuses=statuses, all_statuses=STATUSES, verify=verify, all_verify=VERIFY, week=week, rates=rates,
+    return render(request, "overview.html", funnel=funnel, statuses=statuses, all_statuses=STATUSES, verify=verify, all_verify=VERIFY, week=week, rates=rates,
                   bounce_high=sent >= 50 and week["bounce"] / sent > 0.02, sent_today=sent_today or 0, pending=pending or 0)
 
 
@@ -97,11 +106,18 @@ def overview(request: Request):
 def contacts(request: Request):
     f = {k: request.query_params[k].strip() for k in ("state", "contact_type", "status", "verify_status")
          if request.query_params.get(k, "").strip()}
-    query = q("contacts").select("id, full_name, office, jurisdiction, state, contact_type, email, verify_status, status, election_date")
+    query = q("contacts").select("id, full_name, office, jurisdiction, state, contact_type, email, verify_status, status, "
+                                 "election_date, has_good_website, website_url")
     for k, v in f.items():
         query = query.eq(k, v.upper() if k == "state" else v)
+    for name, col, choices in (("website", "has_good_website", WEBSITE), ("has_email", "email", HAS_EMAIL)):
+        op, val = choices.get(request.query_params.get(name, ""), (None, None))
+        if op:
+            f[name] = request.query_params[name]
+            query = query.not_.is_(col, val) if op == "not_is" else getattr(query, op)(col, val)
     rows = query.order("id", desc=True).limit(1000).execute().data
-    return render(request, "contacts.html", rows=rows, f=f, types=TYPES, statuses=STATUSES, verify=VERIFY)
+    return render(request, "contacts.html", rows=rows, f=f, types=TYPES, statuses=STATUSES, verify=VERIFY,
+                  website=list(WEBSITE), has_email=list(HAS_EMAIL))
 
 
 @app.get("/contacts/{cid}")

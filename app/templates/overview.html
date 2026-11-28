@@ -10,6 +10,13 @@
 <div class="alert">Last {{ job }} run failed ({{ r.started_at | ts }}): {{ r.summary }}</div>
 {% endfor %}
 
+<h2>Candidate funnel</h2>
+<div class="cards">
+  {% for label, n in funnel %}
+  <div class="card panel"><div class="n">{{ n }}</div><div class="l">{{ label }}{% if not loop.first %} <span class="muted">({{ '%.0f%%' % (100 * n / funnel[loop.index0 - 1][1]) if funnel[loop.index0 - 1][1] else '-' }})</span>{% endif %}</div></div>
+  {% endfor %}
+</div>
+
 <h2>Contacts by status</h2>
 <div class="cards">
   {% for s in all_statuses %}

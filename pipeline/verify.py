@@ -112,6 +112,7 @@ def run(verifier: Verifier | None = None, ids: list[int] | None = None) -> str:
     query = (db.client().table("contacts").select("id, email, status, verify_status")
              .not_.is_("email", "null").neq("verify_status", "invalid")
              .in_("status", ["new", *PRE_SEND])  # once uploaded, Instantly's bounces take over
+             .eq("has_good_website", False)  # only contacts we'd actually email: checked, no campaign site
              .or_(f"verified_at.is.null,verified_at.lt.{stale}"))
     todo = db.all_rows((query.in_("id", ids) if ids else query).order("id"))
 

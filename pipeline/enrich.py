@@ -1,9 +1,11 @@
-"""Find each contact's own campaign site with Brave Search, then read any email published on it.
+"""Website check: does each candidate already have their own campaign site? (Brave Search)
 
-Never guesses an address: an email is stored only if it appears on a public page, and that page's
-URL goes in contacts.email_source. Sets has_good_website: true = has its own campaign site,
-false = searched and found none (Facebook-only counts as none). Skips Facebook entirely (its terms
-forbid scraping).
+    python -m pipeline enrich --limit 30
+
+Reads Brave's search results only. It never downloads a candidate's website and never collects an
+email from one. Sets has_good_website: true = a campaign site appears in the results (its URL is
+stored, nothing else) and the contact becomes skipped_has_site; false = none found, so the contact
+goes on to the public-records email lookup. Each contact is checked once (enriched_at).
 
 Brave limit: at most 999 searches in any 31 days (MONTHLY_LIMIT, deliberately not a dashboard setting).
 Each search is counted in the database *before* it's sent, so a crash can't undercount.
@@ -13,19 +15,16 @@ import os
 import re
 import time
 from datetime import date, timedelta
-from urllib.parse import urljoin, urlparse
+from urllib.parse import urlparse
 
 import httpx
-from bs4 import BeautifulSoup
 
 from pipeline import db
-from pipeline.sources import get, last_name, now
+from pipeline.sources import last_name, now
 
 BRAVE = "https://api.search.brave.com/res/v1/web/search"
 MONTHLY_LIMIT = 999  # past this Brave bills the card. Rolling 31 days, so no billing month can exceed it.
 WINDOW_DAYS = 31
-EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
-JUNK_EMAIL = re.compile(r"(example\.|sentry|wixpress|godaddy|squarespace|domain\.com|yourname|\.(png|jpe?g|gif|webp|svg)$)", re.I)
 NOT_CAMPAIGN = ("facebook.com", "instagram.com", "x.com", "twitter.com", "linkedin.com", "youtube.com", "tiktok.com",
                 "ballotpedia.org", "wikipedia.org", "patch.com", "dailyherald.com", "shawlocal.com", "chicagotribune.com",
                 "suntimes.com", "nbcchicago.com", "wttw.com", "goodparty.org", "votesmart.org", "linktr.ee", "actblue.com",
@@ -43,41 +42,6 @@ def is_campaign_site(url: str, full_name: str) -> bool:
         return False
     last = letters(last_name(full_name))
     return len(last) >= 3 and last in letters(host.rsplit(".", 1)[0])
-
-
-def pick_email(emails: list[str], site: str, full_name: str) -> str | None:
-    emails = [e.lower().rstrip(".") for e in emails if not JUNK_EMAIL.search(e)]
-    domain, last = urlparse(site).netloc.lower().removeprefix("www."), letters(last_name(full_name))
-    return (next((e for e in emails if e.endswith("@" + domain)), None)
-            or next((e for e in emails if last and last in letters(e.split("@")[0])), None)
-            or (emails[0] if emails else None))
-
-
-def emails_on(url: str) -> list[str]:
-    html = get(url).text
-    soup = BeautifulSoup(html, "html.parser")
-    found = [a["href"][7:].split("?")[0] for a in soup.select('a[href^="mailto:"]')]
-    return found + EMAIL.findall(soup.get_text(" "))
-
-
-def find_email(site: str, full_name: str) -> tuple[str | None, str | None]:
-    """Homepage first, then its contact page. Returns (email, page it was on)."""
-    try:
-        home = get(site)
-    except Exception:
-        return None, None
-    pages = [site]
-    contact = BeautifulSoup(home.text, "html.parser").find("a", href=True, string=re.compile("contact", re.I))
-    if contact:
-        pages.append(urljoin(str(home.url), contact["href"]))
-    for page in pages:
-        try:
-            email = pick_email(emails_on(page), site, full_name)
-        except Exception:
-            continue
-        if email:
-            return email, page
-    return None, None
 
 
 class LimitReached(Exception):
@@ -117,8 +81,8 @@ def search(full_name: str, jurisdiction: str, state: str, key: str) -> list[str]
     return [x["url"] for x in r.json().get("web", {}).get("results", [])]
 
 
-def enrich(c: dict, key: str) -> tuple[dict, bool]:
-    """Returns (fields to save, whether a search was spent)."""
+def check(c: dict, key: str) -> tuple[dict, bool]:
+    """Returns (fields to save, whether a search was spent). Only search-result URLs are looked at."""
     fields, searched = {"enriched_at": now()}, False
     site = c["website_url"] if c["website_url"] and is_campaign_site(c["website_url"], c["full_name"]) else None
     if not site:
@@ -128,28 +92,26 @@ def enrich(c: dict, key: str) -> tuple[dict, bool]:
     fields["has_good_website"] = bool(site)
     if site:
         fields["website_url"] = site
-        if not c["email"]:
-            email, page = find_email(site, c["full_name"])
-            if email and not db.select("contacts", email=email):  # emails are unique; never steal another row's
-                fields.update(email=email, email_source=page)
+        if c["status"] == "new":
+            fields["status"] = "skipped_has_site"  # never emailed, verified or drafted
     return fields, searched
 
 
-def run(limit: int = 100) -> str:
+def run(limit: int = 30) -> str:
     key = os.environ.get("BRAVE_API_KEY")
     if not key:
         raise RuntimeError("Set BRAVE_API_KEY in .env (free plan at api-dashboard.search.brave.com)")
     run_id = db.insert("runs", {"job": "enrich", "summary": "running"})[0]["id"]
-    searches = checked = sites = emails = 0
+    searches = checked = sites = 0
     stopped = ""
     try:
-        todo = (db.client().table("contacts").select("*").is_("enriched_at", "null").neq("status", "do_not_contact")
-                .order("contact_type").order("id").limit(limit * 3).execute().data)  # candidates sort first
+        todo = (db.client().table("contacts").select("*").is_("enriched_at", "null").eq("contact_type", "candidate")
+                .eq("status", "new").order("election_date").order("id").limit(limit * 3).execute().data)
         for c in todo:
             if searches >= limit:
                 break
             try:
-                fields, searched = enrich(c, key)
+                fields, searched = check(c, key)
             except LimitReached as e:
                 stopped = f" (stopped: {e})"
                 break
@@ -161,8 +123,8 @@ def run(limit: int = 100) -> str:
             searches += searched
             checked += 1
             sites += fields["has_good_website"]
-            emails += "email" in fields
-        summary = f"{checked} checked, {searches} searches, {sites} campaign sites, {emails} emails found, {searches_used()}/{MONTHLY_LIMIT} Brave searches used in {WINDOW_DAYS} days{stopped}"
+        summary = (f"{checked} checked, {searches} searches, {sites} have a campaign site, {checked - sites} don't; "
+                   f"{searches_used()}/{MONTHLY_LIMIT} Brave searches used in {WINDOW_DAYS} days{stopped}")
         db.update("runs", {"finished_at": now(), "ok": True, "summary": summary}, id=run_id)
         return summary
     except Exception as e:

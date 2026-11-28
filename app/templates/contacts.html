@@ -13,18 +13,22 @@
   {{ pick("contact_type", types, "Type") }}
   {{ pick("status", statuses, "Status") }}
   {{ pick("verify_status", verify, "Verify") }}
+  {{ pick("website", website, "Website") }}
+  {{ pick("has_email", has_email, "Email") }}
   <button>Apply</button>
   {% if f %}<a href="/contacts">Clear filters</a>{% endif %}
 </form>
 {% if rows %}
 <div class="panel">
   <table class="grid" id="contacts">
-    <thead><tr><th>Name</th><th>Office</th><th>Jurisdiction</th><th>State</th><th>Type</th><th>Email</th><th>Verify</th><th>Status</th><th>Election</th></tr></thead>
+    <thead><tr><th>Name</th><th>Office</th><th>Jurisdiction</th><th>State</th><th>Type</th><th>Website</th><th>Email</th><th>Verify</th><th>Status</th><th>Election</th></tr></thead>
     <tbody>
     {% for c in rows %}
       <tr hx-get="/contacts/{{ c.id }}" hx-target="#drawer">
         <td>{{ c.full_name }}</td><td>{{ c.office or '' }}</td><td>{{ c.jurisdiction or '' }}</td><td>{{ c.state or '' }}</td>
-        <td>{{ c.contact_type }}</td><td>{{ c.email or '' }}</td>
+        <td>{{ c.contact_type }}</td>
+        <td>{% if c.has_good_website %}<span title="{{ c.website_url }}">has site</span>{% elif c.has_good_website == false %}<span class="good">no site</span>{% else %}<span class="muted">not checked</span>{% endif %}</td>
+        <td>{{ c.email or '' }}</td>
         <td class="{{ 'good' if c.verify_status == 'valid' else 'bad' if c.verify_status == 'invalid' }}">{{ c.verify_status }}</td>
         <td>{{ c.status }}</td><td>{{ c.election_date or '' }}</td>
       </tr>

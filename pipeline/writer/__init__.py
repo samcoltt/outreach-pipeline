@@ -226,7 +226,8 @@ def drafted_today() -> int:
 
 
 def todo(n: int, contact: int | None) -> list[dict]:
-    q = db.client().table("contacts").select("*").not_.is_("email", "null")
+    # Only candidates checked and found to have NO campaign site (the database also enforces this).
+    q = db.client().table("contacts").select("*").not_.is_("email", "null").eq("has_good_website", False)
     if contact:
         rows = q.eq("id", contact).neq("verify_status", "invalid").execute().data
         if rows and db.select("emails", contact_id=contact):

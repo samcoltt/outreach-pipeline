@@ -36,7 +36,7 @@ With the venv activated:
 python -m pipeline --help
 python -m pipeline scrape                 # all active sources
 python -m pipeline scrape --source cook   # just one
-python -m pipeline enrich --limit 100     # find campaign sites + public emails (Brave Search)
+python -m pipeline enrich --limit 30      # website check: campaign site or not (Brave results only)
 python -m pipeline verify
 python -m pipeline write                  # draft + humanize sequences (local, uses your Claude login)
 python -m pipeline write --contact 123    # draft one contact

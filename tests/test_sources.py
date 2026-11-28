@@ -1,5 +1,5 @@
 """Offline checks for the Illinois parsers and the email finder. Run: python -m tests.test_sources"""
-from pipeline.enrich import is_campaign_site, pick_email
+from pipeline.enrich import is_campaign_site
 import io
 
 import docx
@@ -89,8 +89,6 @@ def main():
     assert is_campaign_site("https://www.electjanesmith.com/", "Jane Smith")
     assert not is_campaign_site("https://www.facebook.com/janesmith", "Jane Smith")
     assert not is_campaign_site("https://www.d62.org/board/smith", "Jane Smith")
-    assert pick_email(["info@wix.com", "jane@electjanesmith.com"], "https://electjanesmith.com", "Jane Smith") == "jane@electjanesmith.com"
-    assert pick_email(["logo@2x.png"], "https://electjanesmith.com", "Jane Smith") is None
     rows = madison.parse(MADISON)
     assert [(r["full_name"], r["office"], r["jurisdiction"]) for r in rows] == [
         ("Syed Abbas", "Mayor", "City of Madison"), ("Ryan Koglin", "Alder", "Madison District 15")], rows

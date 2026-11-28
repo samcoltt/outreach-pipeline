@@ -23,8 +23,10 @@ def main():
     print("Free checks work.")
 
     emails = ["good@gmail.com", "catchall@gmail.com", "x@no-mail-here.invalid"]
-    rows = db.insert("contacts", [{"full_name": f"Verify Test {i}", "contact_type": "candidate", "email": e}
-                                  for i, e in enumerate(emails)])
+    rows = db.insert("contacts", [{"full_name": f"Verify Test {i}", "contact_type": "candidate", "email": e,
+                                   "has_good_website": False} for i, e in enumerate(emails)])
+    rows += db.insert("contacts", [{"full_name": "Has Site", "contact_type": "candidate", "email": "has-site@gmail.com",
+                                    "has_good_website": True, "status": "skipped_has_site"}])
     old_cap, old_used = db.get_setting("max_verifications_per_day"), db.get_setting("verify_used_today")
     try:
         db.set_setting("verify_used_today", "")
@@ -35,6 +37,15 @@ def main():
                .in_("email", emails).execute().data}
         assert got == {"good@gmail.com": "valid", "catchall@gmail.com": "catch_all", "x@no-mail-here.invalid": "invalid"}, got
         assert "x@no-mail-here.invalid" not in fake.calls, "free checks must run before paying"
+        assert "has-site@gmail.com" not in fake.calls, "contacts with a campaign site are never verified"
+        try:
+            db.update("contacts", {"status": "drafted"}, email="has-site@gmail.com")
+            raise AssertionError("a contact with a campaign site was drafted")
+        except AssertionError:
+            raise
+        except Exception as e:
+            assert "contacts_has_site_not_queued" in str(e), e
+        print("Contacts with a campaign site are never verified, and the database refuses to draft them.")
 
         try:
             db.update("contacts", {"status": "queued"}, email="x@no-mail-here.invalid")
