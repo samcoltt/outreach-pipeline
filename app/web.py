@@ -10,7 +10,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from pipeline import db
+from pipeline import db, sources as pipeline_sources
 from pipeline.__main__ import JOBS
 
 HERE = Path(__file__).parent
@@ -114,6 +114,18 @@ def contact_detail(request: Request, cid: int):
 @app.get("/sources")
 def sources(request: Request):
     return render(request, "sources.html", rows=q("sources").select("*").order("state").order("name").execute().data)
+
+
+@app.post("/sources/{sid}/run")
+def run_source(sid: int):
+    found = db.select("sources", id=sid)
+    if not found:
+        raise HTTPException(404)
+    try:
+        pipeline_sources.run(found[0]["parser"])
+    except Exception:
+        pass  # run() already saved the error to sources.last_error, which the page shows
+    return back("/sources")
 
 
 @app.get("/drafts")

@@ -13,13 +13,13 @@
         <td>{{ s.kind }}</td><td>{{ 'yes' if s.active else 'no' }}</td>
         <td>{{ s.last_run_at | ts or 'never' }}</td><td class="num">{{ s.last_count if s.last_count is not none }}</td>
         <td class="wrap bad">{{ s.last_error or '' }}</td><td class="wrap muted">{{ s.notes or '' }}</td>
-        <td><button disabled title="Scrapers arrive in Step 3">Run now</button></td>
+        <td><form method="post" action="/sources/{{ s.id }}/run" onsubmit="const b=this.querySelector('button');b.disabled=true;b.textContent='Running...'"><button>Run now</button></form></td>
       </tr>
     {% endfor %}
     </tbody>
   </table>
 </div>
 {% else %}
-<div class="panel empty">No sources yet. The first one is added in Step 3.</div>
+<div class="panel empty">No sources yet. Run <code>python -m pipeline scrape</code> once to register them.</div>
 {% endif %}
 {% endblock %}
