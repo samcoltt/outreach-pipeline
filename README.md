@@ -44,5 +44,4 @@ python -m pipeline write --writer ollama  # use the local Ollama model instead
 python -m pipeline push                   # approved sequences -> Instantly (only while instantly_enabled is true)
 python -m pipeline stats                  # pull sends, replies, bounces, unsubscribes back
 python -m pipeline optimize               # kill-switch check + weekly challenger angle (--dry-run changes nothing)
-python -m pipeline optimize
 ```
