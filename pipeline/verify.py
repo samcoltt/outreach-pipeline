@@ -111,6 +111,7 @@ def run(verifier: Verifier | None = None, ids: list[int] | None = None) -> str:
     stale = (datetime.now(timezone.utc) - timedelta(days=STALE_DAYS)).strftime("%Y-%m-%dT%H:%M:%SZ")
     query = (db.client().table("contacts").select("id, email, status, verify_status")
              .not_.is_("email", "null").neq("verify_status", "invalid")
+             .in_("status", ["new", *PRE_SEND])  # once uploaded, Instantly's bounces take over
              .or_(f"verified_at.is.null,verified_at.lt.{stale}"))
     todo = db.all_rows((query.in_("id", ids) if ids else query).order("id"))
 

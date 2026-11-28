@@ -1,0 +1,270 @@
+"""Instantly API v2: push approved sequences as leads, and pull stats back (Growth plan has no webhooks).
+
+    python -m pipeline push    # only while settings.instantly_enabled is true and the kill switch is off
+    python -m pipeline stats   # read-only on Instantly's side; safe to run any time
+
+Each lead carries custom variables subject1, body1, body2, body3; the campaign's 3 steps are just
+{{subject1}} / {{body1}}, then {{body2}}, then {{body3}}. valid addresses go to the main campaign,
+catch_all to the low-volume one. Every push turns open and link tracking off on the campaign.
+Docs: developer.instantly.ai (llms.txt lists every endpoint).
+"""
+import html
+import os
+import re
+import time
+from datetime import datetime, timedelta, timezone
+
+import httpx
+
+from pipeline import db
+from pipeline.sources import now
+
+API = "https://api.instantly.ai/api/v2"
+STALE_DAYS = 30
+STOP = re.compile(r"^\W*(stop|unsubscribe|remove me|take me off)\b", re.I)  # our footer says: reply "stop"
+RANK = {"in_instantly": 0, "replied": 1, "lost": 1.5, "interested": 2, "won": 3}  # status only moves up, except to lost
+_http: httpx.Client | None = None
+
+
+def http() -> httpx.Client:
+    global _http
+    if _http is None:
+        key = os.environ.get("INSTANTLY_API_KEY")
+        if not key:
+            raise RuntimeError("Set INSTANTLY_API_KEY in .env (Instantly > Settings > Integrations > API keys, scope: all)")
+        _http = httpx.Client(base_url=API, headers={"Authorization": f"Bearer {key}"}, timeout=60)
+    return _http
+
+
+def call(method: str, path: str, **kw):
+    for attempt in range(5):
+        r = http().request(method, path, **kw)
+        if r.status_code == 429 or r.status_code >= 500:  # rate limited or a hiccup: back off and retry
+            time.sleep(float(r.headers.get("Retry-After") or 0) or 10 * (attempt + 1))
+            continue
+        if r.status_code >= 400:
+            raise RuntimeError(f"Instantly {method} {path}: {r.status_code} {r.text[:300]}")
+        return r.json() if r.content else {}
+    raise RuntimeError(f"Instantly {method} {path}: still rate limited after 5 tries")
+
+
+def pages(method: str, path: str, body: dict):
+    """Every item of a paginated list. GET sends body as query params, POST as JSON."""
+    cursor = None
+    while True:
+        args = {**body, "limit": 100, **({"starting_after": cursor} if cursor else {})}
+        data = call(method, path, **({"params": args} if method == "GET" else {"json": args}))
+        yield from data.get("items", [])
+        cursor = data.get("next_starting_after")
+        if not cursor or not data.get("items"):
+            return
+        if path == "/emails":
+            time.sleep(3.1)  # this endpoint allows 20 requests a minute
+
+
+def settings() -> dict:
+    return {r["key"]: r["value"] for r in db.select("settings")}
+
+
+def campaigns(s: dict) -> dict:
+    return {k: v.strip() for k, v in {"valid": s.get("instantly_campaign_main") or "",
+                                      "catch_all": s.get("instantly_campaign_catchall") or ""}.items() if v.strip()}
+
+
+def tracking_off(campaign_id: str) -> str:
+    c = call("GET", f"/campaigns/{campaign_id}")
+    if c.get("open_tracking") or c.get("link_tracking"):
+        call("PATCH", f"/campaigns/{campaign_id}", json={"open_tracking": False, "link_tracking": False})
+    return c.get("name", campaign_id)
+
+
+def blocked() -> tuple[set, set]:
+    """(emails, domains) we must never upload: do_not_contact plus Instantly's workspace block list."""
+    emails = {r["email"] for r in db.all_rows(db.client().table("do_not_contact").select("email").order("email"))}
+    domains = set()
+    for e in pages("GET", "/block-lists-entries", {}):
+        (domains if e.get("is_domain") else emails).add(e["bl_value"].lower())
+    return emails, domains
+
+
+def to_html(text: str) -> str:
+    return html.escape(text).replace("\n", "<br/>")
+
+
+def log_run(job: str):
+    return db.insert("runs", {"job": job, "summary": "running"})[0]["id"]
+
+
+def finish(run_id, ok: bool, summary: str):
+    db.update("runs", {"finished_at": now(), "ok": ok, "summary": summary[:1000]}, id=run_id)
+
+
+# ---------- push ----------
+
+def push() -> str:
+    s = settings()
+    if s.get("instantly_enabled") != "true":
+        return "Instantly is off (Settings > instantly_enabled is false): nothing pushed"
+    if s.get("kill_switch") == "on":
+        return "Kill switch is on: nothing pushed"
+    camp = campaigns(s)
+    if not camp:
+        raise RuntimeError("Set instantly_campaign_main (and instantly_campaign_catchall) on the Settings page")
+    run_id = log_run("push")
+    n = {"pushed": 0, "blocked": 0, "stale": 0, "no_campaign": 0, "incomplete": 0, "duplicate": 0}
+    try:
+        names = {k: tracking_off(v) for k, v in camp.items()}
+        bl_emails, bl_domains = blocked()
+        stale = datetime.now(timezone.utc) - timedelta(days=STALE_DAYS)
+        todo = db.all_rows(db.client().table("contacts").select("*").eq("status", "approved")
+                           .in_("verify_status", ["valid", "catch_all"]).order("id"))
+        for c in todo:
+            email = c["email"].lower()
+            if email in bl_emails or email.rsplit("@", 1)[1] in bl_domains:
+                db.upsert("do_not_contact", {"email": email, "reason": "on block list at push"}, on_conflict="email")
+                db.update("contacts", {"status": "do_not_contact"}, id=c["id"])
+                n["blocked"] += 1
+                continue
+            if not c["verified_at"] or datetime.fromisoformat(c["verified_at"]) < stale:
+                n["stale"] += 1  # the verify job re-checks it; it goes out on a later push
+                continue
+            if c["verify_status"] not in camp:
+                n["no_campaign"] += 1
+                continue
+            seq = {e["step"]: e for e in db.client().table("emails").select("*").eq("contact_id", c["id"])
+                   .eq("review_status", "approved").is_("instantly_lead_id", "null").execute().data}
+            if sorted(seq) != [1, 2, 3]:
+                n["incomplete"] += 1
+                continue
+            lead = call("POST", "/leads", json={
+                "campaign": camp[c["verify_status"]], "email": email, "first_name": c["first_name"],
+                "last_name": c["full_name"].split()[-1], "company_name": c["jurisdiction"], "skip_if_in_workspace": True,
+                "custom_variables": {"subject1": seq[1]["subject"], "body1": to_html(seq[1]["body"]),
+                                     "body2": to_html(seq[2]["body"]), "body3": to_html(seq[3]["body"])}})
+            if not lead.get("id"):
+                n["duplicate"] += 1  # already somewhere in the workspace; Instantly skipped it
+                continue
+            for e in seq.values():
+                db.update("emails", {"instantly_lead_id": lead["id"]}, id=e["id"])
+            db.update("contacts", {"status": "in_instantly"}, id=c["id"])
+            n["pushed"] += 1
+        summary = (f"{n['pushed']} pushed to {', '.join(names.values())}; {n['blocked']} blocked, {n['stale']} need "
+                   f"re-verifying, {n['no_campaign']} catch_all with no campaign, {n['incomplete']} incomplete, "
+                   f"{n['duplicate']} already in Instantly")
+        finish(run_id, True, summary)
+        return summary
+    except Exception as e:
+        finish(run_id, False, repr(e))
+        raise
+
+
+# ---------- stats ----------
+
+def set_status(c: dict, target: str):
+    cur = c["status"]
+    if cur in ("do_not_contact", target):
+        return
+    if target == "do_not_contact" or (target == "lost" and cur != "won") or RANK.get(target, -1) > RANK.get(cur, -1):
+        fields = {"status": target, **({"verify_status": "invalid"} if c.get("_bounced") else {})}
+        db.update("contacts", fields, id=c["id"])
+        c["status"] = target
+
+
+def unsubscribe(c: dict, why: str):
+    db.upsert("do_not_contact", {"email": c["email"].lower(), "reason": why}, on_conflict="email")
+    try:
+        call("POST", "/block-lists-entries", json={"bl_value": c["email"].lower()})
+    except RuntimeError:
+        pass  # already on the block list
+    set_status(c, "do_not_contact")
+
+
+def stats() -> str:
+    s = settings()
+    camp = campaigns(s)
+    if not camp:
+        raise RuntimeError("Set instantly_campaign_main (and instantly_campaign_catchall) on the Settings page")
+    run_id = log_run("stats")
+    started = datetime.now(timezone.utc)
+    try:
+        rows = db.all_rows(db.client().table("emails").select("id, contact_id, variant_id, step")
+                           .not_.is_("instantly_lead_id", "null").order("id"))
+        steps: dict[int, dict[int, dict]] = {}
+        for e in rows:
+            steps.setdefault(e["contact_id"], {})[e["step"]] = e
+        contacts = {}
+        for i in range(0, len(steps), 200):
+            for c in db.client().table("contacts").select("*").in_("id", list(steps)[i:i + 200]).execute().data:
+                contacts[c["email"].lower()] = c
+        # ponytail: loads every Instantly event id; switch to a per-batch lookup past ~50k events
+        seen = {r["external_id"] for r in db.all_rows(db.client().table("events").select("external_id")
+                                                       .like("external_id", "instantly:%").order("id"))}
+        sent_count = {}
+        for r in db.all_rows(db.client().table("events").select("contact_id").eq("type", "sent").order("id")):
+            sent_count[r["contact_id"]] = sent_count.get(r["contact_id"], 0) + 1
+        new = {"sent": 0, "reply": 0, "positive_reply": 0, "unsubscribe": 0, "bounce": 0, "won": 0}
+
+        def event(c, kind, ext, when, step=None, raw=None):
+            if ext in seen:
+                return False
+            e = steps[c["id"]].get(step or 1, {})
+            db.insert("events", {"contact_id": c["id"], "email_id": e.get("id") if step else None,
+                                 "variant_id": e.get("variant_id"), "type": kind, "occurred_at": when or now(),
+                                 "external_id": ext, "raw": raw})
+            seen.add(ext)
+            new[kind] += 1
+            return True
+
+        since = s.get("instantly_stats_since") or None
+        for cid in camp.values():
+            # Sends and replies, oldest first, so each lead's sends number 1, 2, 3.
+            for kind in ("sent", "received"):
+                params = {"campaign_id": cid, "email_type": kind, "sort_order": "asc",
+                          **({"min_timestamp_created": since} if since else {})}
+                for m in pages("GET", "/emails", params):
+                    lead = (m.get("lead") or (m.get("to_address_email_list") if kind == "sent" else m.get("from_address_email")) or "").lower()
+                    c = contacts.get(lead.split(",")[0].strip())
+                    if not c:
+                        continue
+                    if kind == "sent":
+                        step = min(sent_count.get(c["id"], 0) + 1, 3)
+                        if event(c, "sent", f"instantly:email:{m['id']}", m.get("timestamp_email"), step,
+                                 {"id": m["id"], "step": m.get("step"), "subject": m.get("subject")}):
+                            sent_count[c["id"]] = sent_count.get(c["id"], 0) + 1
+                            if steps[c["id"]].get(step):
+                                db.update("emails", {"sent_at": m.get("timestamp_email") or now()}, id=steps[c["id"]][step]["id"])
+                    elif not m.get("is_auto_reply"):
+                        if event(c, "reply", f"instantly:{c['id']}:reply", m.get("timestamp_email"),  # one per person
+                                 raw={"id": m["id"], "preview": (m.get("content_preview") or "")[:500]}):
+                            set_status(c, "replied")
+                        if STOP.search(m.get("content_preview") or (m.get("body") or {}).get("text") or ""):
+                            if event(c, "unsubscribe", f"instantly:{c['id']}:unsubscribe", m.get("timestamp_email")):
+                                unsubscribe(c, "replied stop")
+
+            # Lead status: bounces, unsubscribes, interest.
+            for lead in pages("POST", "/leads/list", {"campaign": cid}):
+                c = contacts.get((lead.get("email") or "").lower())
+                if not c:
+                    continue
+                lid, st, interest = lead["id"], lead.get("status"), lead.get("lt_interest_status")
+                if st == -1:
+                    c["_bounced"] = True
+                    event(c, "bounce", f"instantly:{lid}:bounce", lead.get("timestamp_updated"))
+                    set_status(c, "lost")
+                if st == -2 and event(c, "unsubscribe", f"instantly:{c['id']}:unsubscribe", lead.get("timestamp_updated")):
+                    unsubscribe(c, "unsubscribed in Instantly")
+                if interest in (1, 2, 3):
+                    event(c, "positive_reply", f"instantly:{lid}:positive", lead.get("timestamp_last_interest_change"))
+                    set_status(c, "interested")
+                elif interest == 4:
+                    event(c, "won", f"instantly:{lid}:won", lead.get("timestamp_last_interest_change"))
+                    set_status(c, "won")
+                elif interest in (-1, -2, -3):
+                    set_status(c, "lost")
+        db.set_setting("instantly_stats_since", (started - timedelta(days=1)).isoformat())  # overlap; ids dedupe
+        summary = "new events: " + ", ".join(f"{v} {k}" for k, v in new.items())
+        finish(run_id, True, summary)
+        return summary
+    except Exception as e:
+        finish(run_id, False, repr(e))
+        raise

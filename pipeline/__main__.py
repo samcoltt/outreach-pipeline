@@ -44,6 +44,9 @@ def main():
     elif args.job == "write":
         from pipeline import writer
         print(writer.run(limit=args.limit, contact=args.contact, writer=args.writer))
+    elif args.job in ("push", "stats"):
+        from pipeline import instantly
+        print(getattr(instantly, args.job)())
     else:
         print(f"'{args.job}' is not built yet.")
 

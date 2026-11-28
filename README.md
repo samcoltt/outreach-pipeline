@@ -41,7 +41,7 @@ python -m pipeline verify
 python -m pipeline write                  # draft + humanize sequences (local, uses your Claude login)
 python -m pipeline write --contact 123    # draft one contact
 python -m pipeline write --writer ollama  # use the local Ollama model instead
-python -m pipeline push
-python -m pipeline stats
+python -m pipeline push                   # approved sequences -> Instantly (only while instantly_enabled is true)
+python -m pipeline stats                  # pull sends, replies, bounces, unsubscribes back
 python -m pipeline optimize
 ```
