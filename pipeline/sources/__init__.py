@@ -19,7 +19,7 @@ import httpx
 from pipeline import db
 
 NAMES = ["openstates", "cook", "chicago", "dupage", "will", "kane", "madison", "fortworth", "dane",
-         "indiana", "washington", "louisiana", "virginia", "northcarolina"]
+         "indiana", "washington", "louisiana", "virginia", "northcarolina", "kentucky"]
 # Federal races are left out: we sell to local, county and state candidates.
 FEDERAL = re.compile(r"\bU\.? ?S\.?\s|united states|\bpresident of the united|^federal\b|^congressional\b|\bcongress\b", re.I)
 USER_AGENT = "Mozilla/5.0 (compatible; CapitalWebDesigns-research/1.0; +https://capitalwebdesigners.com/contact)"
@@ -47,7 +47,7 @@ def _allowed(url: str) -> bool:
         rp = robotparser.RobotFileParser()
         _wait_turn(p.netloc)
         r = httpx.get(f"{p.scheme}://{p.netloc}/robots.txt", headers={"User-Agent": USER_AGENT}, timeout=30, follow_redirects=True)
-        if r.status_code in (401, 403):
+        if r.status_code in (401, 403, 429) or r.status_code >= 500:  # rules unreadable = stay out (RFC 9309)
             rp.disallow_all = True  # same rule as urllib's own RobotFileParser.read()
         else:  # strip a byte-order mark: it hides the first "User-agent" line and silently allows everything
             rp.parse(r.text.lstrip("\ufeff").splitlines() if r.status_code == 200 else [])  # no robots.txt = allowed

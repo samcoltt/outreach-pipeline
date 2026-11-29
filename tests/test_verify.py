@@ -32,6 +32,7 @@ def main():
     old_cap, old_used = db.get_setting("max_verifications_per_day"), db.get_setting("verify_used_today")
     try:
         db.set_setting("verify_used_today", "")
+        db.set_setting("max_verifications_per_day", "200")  # the real cap may be 0 (paused); restored below
         fake = FakeVerifier()
         ids = [r["id"] for r in rows]
         print(verify.run(verifier=fake, ids=ids))

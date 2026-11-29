@@ -114,6 +114,16 @@ def main():
     # elections.il.gov's robots.txt starts with a byte-order mark and says Disallow: / for everyone.
     assert not _allowed("https://elections.il.gov/CampaignDisclosure/CommitteeSearch.aspx")
 
+    # A robots.txt the server can't serve means stay out, not "everything allowed".
+    import httpx
+    from pipeline import sources
+    real = sources.httpx.get
+    sources.httpx.get = lambda *a, **k: httpx.Response(503)
+    try:
+        assert not _allowed("https://robots-503.example/page")
+    finally:
+        sources.httpx.get = real
+
     print("PASS")
 
 

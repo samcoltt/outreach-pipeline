@@ -2,7 +2,7 @@
 
     python -m pipeline enrich --limit 30
 
-Only candidates in an upcoming election whose email passed the free checks are searched.
+Only candidates whose election is at least 30 days off and whose email passed the free checks are searched.
 Reads Brave's search results only. It never downloads a candidate's website and never collects an
 email from one. Sets has_good_website: true = a campaign site appears in the results (its URL is
 stored, nothing else) and the contact becomes skipped_has_site; false = none found, so the contact
@@ -26,6 +26,7 @@ from pipeline.sources import last_name, now
 BRAVE = "https://api.search.brave.com/res/v1/web/search"
 MONTHLY_LIMIT = 999  # past this Brave bills the card. Rolling 31 days, so no billing month can exceed it.
 WINDOW_DAYS = 31
+MIN_LEAD_DAYS = 30  # an election closer than this is too late to email, so no search is spent on it
 NOT_CAMPAIGN = ("facebook.com", "instagram.com", "x.com", "twitter.com", "linkedin.com", "youtube.com", "tiktok.com",
                 "ballotpedia.org", "wikipedia.org", "patch.com", "dailyherald.com", "shawlocal.com", "chicagotribune.com",
                 "suntimes.com", "nbcchicago.com", "wttw.com", "goodparty.org", "votesmart.org", "linktr.ee", "actblue.com",
@@ -124,7 +125,7 @@ def run(limit: int = 30) -> str:
         verify.free_pass()  # free checks first, so searches are only spent on addresses that can work
         todo = (db.client().table("contacts").select("*").is_("enriched_at", "null").eq("contact_type", "candidate")
                 .eq("status", "new").eq("email_check", "pass").eq("test_run", False)
-                .gte("election_date", date.today().isoformat())
+                .gte("election_date", (date.today() + timedelta(days=MIN_LEAD_DAYS)).isoformat())
                 .order("election_date").order("id").limit(limit * 3).execute().data)
         for c in todo:
             if searches >= limit:

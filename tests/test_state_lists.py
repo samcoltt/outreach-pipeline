@@ -3,7 +3,7 @@ Run: python -m tests.test_state_lists"""
 from datetime import date, datetime
 
 from pipeline import sources
-from pipeline.sources import FEDERAL, indiana, louisiana, northcarolina, virginia, washington
+from pipeline.sources import FEDERAL, indiana, kentucky, louisiana, northcarolina, virginia, washington
 
 TODAY = date(2026, 11, 29)
 
@@ -57,6 +57,15 @@ def main():
           '11/02/2027,WAKE,CITY OF RALEIGH MAYOR,SAM POE,sam@example.com,\n11/02/2027,WAKE,US SENATE,NO ONE,n@example.com,\n')
     assert [(c["full_name"], c["jurisdiction"], c["election_date"]) for c in northcarolina.parse(nc, "u")] == [
         ("Sam Poe", "Wake County", "2027-11-02")]
+
+    assert kentucky.primary_date(2027) == "2027-05-18"
+    ky = ("<p>Election: 2027 Primary Election</p><table><tr><td>First Name</td></tr></table><table>"
+          "<tr><td>Name</td><td>POBox Address / Email</td><td>Office</td><td>District/Division</td><td>Party</td></tr>"
+          "<tr><td>Kim Day</td><td>kim@example.com</td><td>Commonwealth's Attorney</td><td>17th</td><td>x</td></tr>"
+          "<tr><td>Bo Ray</td><td>P.O. Box 9 Town, KY</td><td>Governor</td><td></td><td>x</td></tr></table>")
+    assert [(c["full_name"], c["jurisdiction"], c["email"], c["election_date"]) for c in kentucky.parse(ky)] == [
+        ("Kim Day", "Kentucky 17th District", "kim@example.com", "2027-05-18"),
+        ("Bo Ray", "Kentucky", None, "2027-05-18")]
 
     # saving: a re-scrape never sends an empty value over a stored one, and every email keeps its source
     sent, real = [], sources.db.upsert
