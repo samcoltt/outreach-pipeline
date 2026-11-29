@@ -166,6 +166,9 @@ def source_row(mod) -> dict:
 
 
 def run(name: str, only_active: bool = False) -> str:
+    if name.startswith("officeholders_"):  # Sources page "Run now" on a certified-winners source
+        from pipeline import officeholders
+        return officeholders.run(name.removeprefix("officeholders_"))
     if name not in NAMES:
         raise ValueError(f"Unknown source '{name}'. Known: {', '.join(NAMES)}")
     mod = import_module(f"pipeline.sources.{name}")

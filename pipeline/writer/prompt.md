@@ -14,6 +14,7 @@ $offer_text
 
 ## Rules
 - Facts: use only what's listed above, about them and about me. Don't invent anything: no stats, numbers, dates, names, endorsements, mutual connections, news, opponents, issues, or claims about their campaign, their district or their current website. Don't say you've seen or looked at anything of theirs. Don't promise votes or results.
+- If they're a current officeholder: the site is their own personal or campaign site, paid for personally or by their campaign. Never imply that their government, office, city, county or school board endorses, approves or pays for it, and never suggest using public funds, an office budget or taxpayer money. Don't say what they've worked on or done in office. Mention when their seat is next on the ballot only if it's listed above.
 - Email 1: $limit1 words or fewer (60 to 100 is ideal). Introduces me, the angle, and asks one easy question.
 - Email 2: $limit2 words or fewer. A few days later. Adds one new, useful point. Doesn't repeat email 1.
 - Email 3: $limit3 words or fewer. A short, polite last note. Easy to say no to.

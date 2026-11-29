@@ -2,8 +2,9 @@
 
     python -m pipeline verify
 
-Paid credits are spent only on candidates in an upcoming election, whose email passed the free
-checks and who have no campaign site, and only close to sending: at most VERIFY_AHEAD_DAYS worth of
+Paid credits are spent only on current officeholders still serving and candidates in an upcoming
+election, whose email passed the free checks and who have no site of their own, and only close to sending
+(officeholders first, in send priority order): at most VERIFY_AHEAD_DAYS worth of
 drafts are kept verified, and an address older than 30 days is re-checked only once its sequence is
 approved and about to be uploaded. test_run rows never reach the paid verifier. Paid checks also stop
 at max_verifications_per_day and never once the credit balance hits 0. Invalid addresses are never
@@ -116,9 +117,12 @@ def free_pass() -> tuple[int, int]:
 
 
 def eligible():
-    """Candidates paid verification may be spent on."""
+    """Officeholders still serving and candidates in an upcoming election: who paid verification may be spent on."""
+    today = date.today().isoformat()
     return (db.client().table("contacts").select("id, email, status, verify_status, test_run")
-            .eq("test_run", False).eq("contact_type", "candidate").gte("election_date", date.today().isoformat())
+            .eq("test_run", False)
+            .or_(f"and(contact_type.eq.candidate,election_date.gte.{today}),"
+                 f"and(contact_type.eq.officeholder,term_end.gt.{today},or(next_election.is.null,next_election.gt.{today}))")
             .eq("has_good_website", False).neq("verify_status", "invalid").not_.is_("email", "null"))
 
 
@@ -137,7 +141,8 @@ def run(verifier: Verifier | None = None, ids: list[int] | None = None) -> str:
     if not ids:
         free_pass()
     stale = (datetime.now(timezone.utc) - timedelta(days=STALE_DAYS)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    only = lambda q: (q.in_("id", ids) if ids else q).order("election_date").order("id")
+    only = lambda q: ((q.in_("id", ids) if ids else q).order("contact_type", desc=True).order("next_election_year")
+                      .order("jurisdiction_votes").order("election_date").order("id"))  # officeholders first, then priority
     # About to be uploaded and the last check is old: check again (nothing else is ever paid for twice).
     again = db.all_rows(only(eligible().eq("status", "approved").or_(f"verified_at.is.null,verified_at.lt.{stale}")))
     ready = (eligible().in_("status", ["new", "drafted", "approved"]).in_("verify_status", ["valid", "catch_all"])

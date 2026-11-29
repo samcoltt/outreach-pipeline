@@ -83,9 +83,10 @@ async def show_error(request: Request, exc: Exception):
 def overview(request: Request):
     # ponytail: pages through every row; swap for a SQL count view if this gets slow (50k+ rows)
     rows = db.all_rows(q("contacts").select("state, status, verify_status, email, email_check, contact_type, "
-                                            "has_good_website, election_date, test_run").order("id"))
+                                            "has_good_website, election_date, test_run, term_end, next_election").order("id"))
     statuses = Counter(r["status"] for r in rows)
     funnel = funnel_by_state(rows)
+    oh_funnel = officeholder_funnel(rows)
     verify = Counter(r["verify_status"] if r["email"] else "no email" for r in rows)
     week = Counter(r["type"] for r in db.all_rows(q("events").select("type").gte("occurred_at", ago(days=7)).order("id")))
     midnight = datetime.now().astimezone().replace(hour=0, minute=0, second=0, microsecond=0).isoformat()
@@ -93,7 +94,7 @@ def overview(request: Request):
     pending = q("emails").select("id", count="exact").eq("review_status", "pending").limit(1).execute().count
     sent = week["sent"]
     rates = {k: (f"{week[k] / sent:.1%}" if sent else "-") for k in ("reply", "positive_reply", "bounce", "unsubscribe")}
-    return render(request, "overview.html", funnel=funnel, funnel_steps=FUNNEL, statuses=statuses, all_statuses=STATUSES, verify=verify, all_verify=VERIFY, week=week, rates=rates,
+    return render(request, "overview.html", funnel=funnel, funnel_steps=FUNNEL, oh_funnel=oh_funnel, oh_steps=OH_FUNNEL, statuses=statuses, all_statuses=STATUSES, verify=verify, all_verify=VERIFY, week=week, rates=rates,
                   bounce_high=sent >= 50 and week["bounce"] / sent > 0.02, sent_today=sent_today or 0, pending=pending or 0)
 
 
@@ -113,6 +114,25 @@ def funnel_by_state(rows: list[dict]) -> list[tuple]:
             counts[i] += all(steps[:i + 1])
     out = sorted(by.items(), key=lambda kv: -kv[1][0])
     return out + [("All", [sum(c[i] for _, c in out) for i in range(len(FUNNEL))])]
+
+
+OH_FUNNEL = ["officeholders found", "passes free checks", "website checked", "no website", "verified", "queued"]
+SENDABLE = {"new", "queued", "drafted", "approved", "in_instantly"}
+
+
+def officeholder_funnel(rows: list[dict]) -> list[tuple]:
+    """[(state, [count per OH_FUNNEL step])] for officeholders still serving, then a total row."""
+    today, by = date.today().isoformat(), {}
+    for r in rows:
+        if r["contact_type"] != "officeholder" or (r["term_end"] or "") <= today or (r["next_election"] or "9") <= today:
+            continue
+        steps = [True, r["email_check"] == "pass", r["has_good_website"] is not None, r["has_good_website"] is False,
+                 r["verify_status"] in ("valid", "catch_all"), r["status"] in SENDABLE]
+        counts = by.setdefault(r["state"] or "?", [0] * len(OH_FUNNEL))
+        for i in range(len(OH_FUNNEL)):
+            counts[i] += all(steps[:i + 1])
+    out = sorted(by.items(), key=lambda kv: -kv[1][0])
+    return out + [("All", [sum(c[i] for _, c in out) for i in range(len(OH_FUNNEL))])]
 
 
 @app.get("/contacts")

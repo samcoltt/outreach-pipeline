@@ -10,6 +10,18 @@
 <div class="alert">Last {{ job }} run failed ({{ r.started_at | ts }}): {{ r.summary }}</div>
 {% endfor %}
 
+<h2>Officeholder funnel <span class="muted">serving now, priority until May 2027</span></h2>
+<div class="panel">
+  <table>
+    <thead><tr><th>State</th>{% for s in oh_steps %}<th>{{ s }}</th>{% endfor %}</tr></thead>
+    <tbody>
+      {% for state, counts in oh_funnel %}
+      <tr><td>{{ state }}</td>{% for n in counts %}<td>{{ n }}</td>{% endfor %}</tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+
 <h2>Candidate funnel <span class="muted">upcoming elections</span></h2>
 <div class="panel">
   <table>

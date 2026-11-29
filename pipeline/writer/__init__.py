@@ -15,7 +15,7 @@ import re
 import shutil
 import subprocess
 import tempfile
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 from string import Template
 
@@ -30,7 +30,12 @@ OPT_OUT = "If you'd rather not hear from me, reply \"stop\" and I won't email yo
 SITE = "capitalwebdesigners.com"
 HUMANIZE = ("\n\nBefore you answer, run the humanizer:humanizer skill on your draft (the subject and all three emails) "
             "and apply its edits, while still following every rule above. Then output only the JSON.")
-STATE_NAMES = {"IL": "Illinois", "WI": "Wisconsin", "TX": "Texas"}
+STATE_NAMES = {"IL": "Illinois", "WI": "Wisconsin", "TX": "Texas", "NC": "North Carolina", "WA": "Washington",
+               "VA": "Virginia", "LA": "Louisiana", "KY": "Kentucky", "IN": "Indiana"}
+# The site is personal or campaign: never imply a government endorsement or that public money pays for it.
+PUBLIC = re.compile(r"public (funds|money|dollars)|taxpayer|tax dollars|(city|county|town|district|office|school|government) "
+                    r"(funds|budget|money|account)|official (city|county|town|government|state) (web)?site|"
+                    r"\bendorse|\bon behalf of the (city|county|town|state|district)|approved by the (city|county|state)", re.I)
 SPAM = ["act now", "limited time", "urgent", "guarantee", "risk-free", "risk free", "100%", "click here", "buy now",
         "no obligation to", "winner", "congratulations", "cash", "cheap", "best price", "once in a lifetime",
         "dear friend", "amazing", "incredible", "skyrocket", "game-changer", "game changer", "don't miss", "hurry"]
@@ -128,10 +133,14 @@ def make_writer(name: str, settings: dict) -> Writer:
 
 def facts(c: dict) -> dict:
     site = {True: "yes", False: "no (or only social media)"}.get(c.get("has_good_website"))
-    rows = {"Name": c["full_name"], "First name": c.get("first_name"), "Running for / holds": c.get("office"),
+    held = c["contact_type"] == "officeholder"
+    rows = {"Name": c["full_name"], "First name": c.get("first_name"), ("Holds" if held else "Running for"): c.get("office"),
             "Where": c.get("jurisdiction"), "State": STATE_NAMES.get(c.get("state"), c.get("state")),
             "Type": {"candidate": "candidate in an upcoming election", "officeholder": "current officeholder"}.get(c["contact_type"]),
-            "Election date": c.get("election_date"), "Has a campaign website": site}
+            ("Won the election on" if held else "Election date"): c.get("election_date"),
+            # only when the term length is published; the exact date is approximate, so only the year
+            "Seat is next on the ballot in": held and (c.get("next_election") or "")[:4],
+            ("Has a personal or campaign website" if held else "Has a campaign website"): site}
     return {k: v for k, v in rows.items() if v}
 
 
@@ -189,6 +198,8 @@ def check_email(step: int, subject: str, body: str, allowed: str, settings: dict
     known = set(re.findall(r"[\w'’-]+", allowed.lower()))
     if new := sorted(w for w in proper_nouns(text) - COMMON if w.lower() not in known):
         problems.append("names not in the contact row or settings: " + ", ".join(new))
+    if PUBLIC.search(text):
+        problems.append("implies a government endorsement or public money: " + PUBLIC.search(text).group(0))
     if not humanized:
         problems.append("not humanized")
     return {"words": words, "limit": WORD_LIMITS[step], "problems": problems}
@@ -233,7 +244,11 @@ def todo(n: int, contact: int | None) -> list[dict]:
         if rows and db.select("emails", contact_id=contact):
             raise RuntimeError(f"contact {contact} already has drafts")
         return rows
-    rows = (q.eq("status", "new").in_("verify_status", ["valid", "catch_all"]).order("contact_type")
+    # Officeholders first (seat up in 2027, then 2028, then later; smallest races first), then candidates.
+    today = date.today().isoformat()
+    rows = (q.eq("status", "new").in_("verify_status", ["valid", "catch_all"])
+            .or_(f"contact_type.eq.candidate,and(term_end.gt.{today},or(next_election.is.null,next_election.gt.{today}))")
+            .order("contact_type", desc=True).order("next_election_year").order("jurisdiction_votes")
             .order("election_date").order("id").limit(n * 3 + 50).execute().data)
     blocked = {r["email"].lower() for r in db.all_rows(db.client().table("do_not_contact").select("email").order("email"))}
     return [c for c in rows if c["email"].lower() not in blocked][:n]
@@ -277,7 +292,11 @@ def run(limit: int | None = None, contact: int | None = None, writer: str | None
     notes = []
     try:
         for c in todo(n, contact) if n else []:
-            angle = optimizer.choose(angles, stats, used)
+            fits = [a for a in angles if a.get("audience") in (None, c["contact_type"])]  # candidate vs officeholder angles
+            if not fits:
+                notes.append(f"{c['full_name']}: no approved {c['contact_type']} angle")
+                continue
+            angle = optimizer.choose(fits, stats, used)
             prompt = build_prompt(c, angle, settings)
             try:
                 seq, humanized = w.write(prompt)

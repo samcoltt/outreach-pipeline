@@ -3,6 +3,7 @@ import argparse
 
 JOBS = {
     "scrape": "Pull candidates and officials from public sources",
+    "officeholders": "Load current officeholders: certified 2023-2025 winners with a list email (NC, WA, VA, LA)",
     "records": "Find emails in public records for candidates with no site (reads handwriting locally with Claude)",
     "verify": "Check email addresses (MX + MillionVerifier)",
     "enrich": "Website check: does each candidate have a campaign site? (Brave Search results only)",
@@ -19,6 +20,7 @@ def main():
     for name, help_text in JOBS.items():
         sub.add_parser(name, help=help_text)
     sub.choices["scrape"].add_argument("--source", help="one source module, e.g. openstates (default: all)")
+    sub.choices["officeholders"].add_argument("--state", help="NC, WA, VA or LA (default: all)")
     sub.choices["enrich"].add_argument("--limit", type=int, default=30, help="max searches this run (default 30, ~999 a month)")
     w = sub.choices["write"]
     w.add_argument("--limit", type=int, help="max sequences this run (default: what's left of daily_draft_limit)")
@@ -38,6 +40,16 @@ def main():
             except Exception as e:  # already logged to runs + sources.last_error; keep going
                 print(f"{name}: FAILED {e!r}")
                 failed.append(name)
+        raise SystemExit(1 if failed else 0)
+    elif args.job == "officeholders":
+        from pipeline import officeholders
+        failed = []
+        for st in [args.state] if args.state else officeholders.STATES:
+            try:
+                print(officeholders.run(st))
+            except Exception as e:  # logged to runs + sources.last_error; keep going
+                print(f"{st}: FAILED {e!r}")
+                failed.append(st)
         raise SystemExit(1 if failed else 0)
     elif args.job == "verify":
         from pipeline import verify

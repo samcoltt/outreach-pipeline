@@ -2,7 +2,10 @@
 
     python -m pipeline enrich --limit 30
 
-Only candidates whose election is at least 30 days off and whose email passed the free checks are searched.
+Searched, in this order, only when the email passed the free checks: current officeholders still serving
+(seat up in 2027 first, then 2028, then 2029+; smallest races first), then candidates whose election is at
+least 30 days off. --limit keeps this to the next batch to be sent (30 a day is about 930 a month).
+Only a PERSONAL or CAMPAIGN site counts: city, county, school-board and other government pages don't.
 Reads Brave's search results only. It never downloads a candidate's website and never collects an
 email from one. Sets has_good_website: true = a campaign site appears in the results (its URL is
 stored, nothing else) and the contact becomes skipped_has_site; false = none found, so the contact
@@ -21,6 +24,7 @@ from urllib.parse import urlparse
 import httpx
 
 from pipeline import db, verify
+from pipeline.officeholders import GOV
 from pipeline.sources import last_name, now
 
 BRAVE = "https://api.search.brave.com/res/v1/web/search"
@@ -40,7 +44,7 @@ def letters(s: str) -> str:
 def is_campaign_site(url: str, full_name: str) -> bool:
     """Own-domain site whose host contains the person's last name, e.g. electjanesmith.com, smith4d62.org."""
     host = urlparse(url).netloc.lower().removeprefix("www.")
-    if not host or host.endswith((".gov", ".edu", ".us")) or host.endswith(NOT_CAMPAIGN):
+    if not host or host.endswith((".gov", ".edu", ".us")) or host.endswith(NOT_CAMPAIGN) or GOV.search(host):
         return False
     last = letters(last_name(full_name))
     return len(last) >= 3 and last in letters(host.rsplit(".", 1)[0])
@@ -114,6 +118,20 @@ def check(c: dict, key: str) -> tuple[dict, bool]:
     return fields, searched
 
 
+def queue(n: int) -> list[dict]:
+    """The next contacts to check, in send priority order."""
+    base = lambda: (db.client().table("contacts").select("*").is_("enriched_at", "null").eq("status", "new")
+                    .eq("email_check", "pass").eq("test_run", False))
+    today = date.today().isoformat()
+    rows = (base().eq("contact_type", "officeholder").gt("term_end", today).or_(f"next_election.is.null,next_election.gt.{today}")
+            .order("next_election_year").order("jurisdiction_votes").order("id").limit(n).execute().data)
+    if len(rows) < n:
+        rows += (base().eq("contact_type", "candidate")
+                 .gte("election_date", (date.today() + timedelta(days=MIN_LEAD_DAYS)).isoformat())
+                 .order("election_date").order("id").limit(n - len(rows)).execute().data)
+    return rows
+
+
 def run(limit: int = 30) -> str:
     key = os.environ.get("BRAVE_API_KEY")
     if not key:
@@ -123,10 +141,7 @@ def run(limit: int = 30) -> str:
     stopped = ""
     try:
         verify.free_pass()  # free checks first, so searches are only spent on addresses that can work
-        todo = (db.client().table("contacts").select("*").is_("enriched_at", "null").eq("contact_type", "candidate")
-                .eq("status", "new").eq("email_check", "pass").eq("test_run", False)
-                .gte("election_date", (date.today() + timedelta(days=MIN_LEAD_DAYS)).isoformat())
-                .order("election_date").order("id").limit(limit * 3).execute().data)
+        todo = queue(limit * 3)
         for c in todo:
             if searches >= limit:
                 break
@@ -143,7 +158,7 @@ def run(limit: int = 30) -> str:
             searches += searched
             checked += 1
             sites += fields["has_good_website"]
-        summary = (f"{checked} checked, {searches} searches, {sites} have a campaign site, {checked - sites} don't; "
+        summary = (f"{checked} checked, {searches} searches, {sites} have their own site, {checked - sites} don't; "
                    f"{searches_used()}/{MONTHLY_LIMIT} Brave searches used in {WINDOW_DAYS} days{stopped}")
         db.update("runs", {"finished_at": now(), "ok": True, "summary": summary}, id=run_id)
         return summary
