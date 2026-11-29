@@ -1,5 +1,5 @@
 """Offline checks for the Illinois parsers and the email finder. Run: python -m tests.test_sources"""
-from pipeline.enrich import is_campaign_site
+from pipeline.enrich import is_campaign_site, is_listed_site
 import io
 
 import docx
@@ -89,6 +89,10 @@ def main():
     assert is_campaign_site("https://www.electjanesmith.com/", "Jane Smith")
     assert not is_campaign_site("https://www.facebook.com/janesmith", "Jane Smith")
     assert not is_campaign_site("https://www.d62.org/board/smith", "Jane Smith")
+    # A website named in an official list counts; social pages, government pages and junk don't.
+    assert is_listed_site("www.votejane.com") and is_listed_site("https://janeforward3.org/about")
+    for not_a_site in ["", None, "facebook.com/jane", "https://www.cityofx.gov/jane", "N/A", "jane@x.com"]:
+        assert not is_listed_site(not_a_site), not_a_site
     rows = madison.parse(MADISON)
     assert [(r["full_name"], r["office"], r["jurisdiction"]) for r in rows] == [
         ("Syed Abbas", "Mayor", "City of Madison"), ("Ryan Koglin", "Alder", "Madison District 15")], rows

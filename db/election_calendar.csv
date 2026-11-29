@@ -1,0 +1,73 @@
+state,election_date,offices,filing_opens,filing_closes,list_url,email_in_list,format,confidence,notes
+AL,2027-08-24,"Some municipal (Montgomery, Talladega)",,,https://www.sos.alabama.gov/alabama-votes/voter/upcoming-elections,unknown,,search,Only a few cities vote in 2027
+AK,2027-04-06,Anchorage municipal and school,2027-01-01,,https://www.muni.org/elections/candidates,unknown,web list,search,Filing opens in January 2027; exact days not confirmed
+AZ,,City elections set locally (e.g. Tucson 2027),,,,unknown,,unverified,No 2027 dates found
+AR,,School boards (May or November by district),,,,unknown,,unverified,Third-party listings conflict
+CA,,"Few local races (most moved to even years)",,,,unknown,,search,Thin 2027 calendar
+CO,2027-04-06,Colorado Springs mayor and council,2027-01-04,2027-01-25,https://coloradosprings.gov/CandidateInformation,unknown,web list,search,Denver also votes April 2027; date and filing not confirmed
+CT,2027-05-03,School boards in towns that vote in May,,2027-02-02,,unknown,,search,Most towns vote 2027-11-02; filing dates not found
+CT,2027-11-02,Municipal and school,,,,unknown,,unverified,
+DE,2027-05-11,School boards,,2027-03-05,https://elections.delaware.gov/candidates/candidatelist/,no,web list,search,"Date and deadline inferred from statute. 2026 list hides emails behind an anti-harvesting scrambler and has no export: not usable"
+DC,,No regular 2027 election found,,,,unknown,,unverified,
+FL,2027-03-02,Tampa and other spring municipals,,,,unknown,,search,"Sources conflict on Tampa's date. Many county election sites list candidate emails (not checked)"
+FL,2027-03-23,Jacksonville city,2027-01-11,2027-01-15,,unknown,,search,
+FL,2027-03-09,Some municipals (e.g. Belle Isle),2026-11-09,2026-11-13,,unknown,,search,Filing already closed
+GA,2027-11-02,Municipal and school,2027-08-16,2027-08-20,,unknown,,search,Qualifying is run by each city; dates from city sites
+HI,,No 2027 local elections,,,,unknown,,search,
+ID,2027-05-18,Special districts,2027-03-01,2027-03-12,https://voteidaho.gov,unknown,,official,Filed with county clerks
+ID,2027-11-02,City and nonpartisan,2027-08-16,2027-08-27,https://voteidaho.gov,unknown,,official,
+IL,2027-04-06,"Municipal, school, township",2026-11-16,2026-11-23,https://www.elections.il.gov,no,PDF and web lists,search,"Filing over. Races with a February primary (and Chicago, 2027-02-23) filed earlier. 1168 candidates already scraped. No public emails"
+IL,2028-03-21,"County offices (2028 primary)",2027-10-01,2027-12-31,,no,,unverified,2028 filing opens in late 2027; exact days not confirmed
+IN,2027-05-04,City and town primary,2027-01-06,2027-02-05,https://www.in.gov/sos/elections/candidate-information/,form-only,PDF forms filed with county clerks,official,"Declaration form has Candidate's email and Campaign website fields. Not known which counties post filed forms"
+IN,2027-11-02,City and town general,,,,form-only,,official,Candidates mostly come from the May primary
+IA,2027-11-02,City and school,2027-08-23,2027-09-16,https://sos.iowa.gov,unknown,,unverified,State calendar PDF refused our request; filing dates from a third party
+KS,2027-11-02,City and school,,2027-06-01,https://sos.ks.gov/elections/candidate-information.html,unknown,,search,June 1 deadline is in statute
+KY,2027-05-18,Statewide constitutional offices only (primary),2026-11-04,2027-01-08,https://web.sos.ky.gov/candidatefilings/,no,web list,official,"No local races in 2027. County filings page shows no emails"
+KY,2028-05-16,Federal and legislative (2028),2027-11-03,,,no,,official,Signatures may be gathered from 2027-11-03
+LA,2027-02-06,Special primary,,,https://voterportal.sos.la.gov/CandidateInquiry,yes,CSV export per parish,official,Date from the SOS election dropdown
+LA,2027-04-17,Municipal primary,,,https://voterportal.sos.la.gov/CandidateInquiry,yes,CSV export per parish,official,Runoff 2027-05-29. Qualifying dates not confirmed
+LA,2027-10-09,"Statewide, legislative, parish offices",,,https://voterportal.sos.la.gov/CandidateInquiry,yes,CSV export per parish,official,Qualifying is usually August; not confirmed
+ME,2027-11-02,Municipal (set locally),,,,unknown,,unverified,
+MD,,Municipal elections set by each town,,,,unknown,,unverified,
+MD,2028-04-25,"Baltimore city, school boards, federal (2028 primary)",2027-01-01,,https://elections.maryland.gov,yes,CSV with Email and Website,unverified,"The 2026 CSV has emails for 1537 of 1721 rows. 2028 dates not confirmed"
+MA,2027-11-02,City elections (Boston and others),,,,unknown,,unverified,Filing with each city
+MI,2027-11-02,City elections,,2027-07-15,,unknown,,search,Deadlines vary by city
+MN,2027-03-09,Township,2026-12-29,2027-01-12,https://candidates.sos.mn.gov/,unknown,web list,search,
+MN,2027-11-02,City and school,2027-07-13,2027-07-27,https://candidates.sos.mn.gov/,unknown,web list,search,Check whether the filing download has emails
+MS,2027-11-02,"Statewide, legislative, county",,,https://sos.ms.gov,unknown,,search,Primary 2027-08-03; qualifying (usually early 2027) not published yet
+MO,2027-04-06,Municipal and school,2026-12-15,2027-01-19,,unknown,,unverified,Window varies by district
+MT,2027-11-02,Municipal and school,,,,unknown,,unverified,State filing site refused our request
+NE,2027-05-04,Lincoln city,,,,unknown,,unverified,Dates not confirmed
+NV,,No 2027 city races found,,,https://www.nvsos.gov,unknown,,search,The SOS site disallows automated access (robots.txt)
+NH,2027-03-09,Town meeting (March towns),,,,unknown,,unverified,April 13 and May 11 town meetings also exist
+NJ,2027-06-08,Legislative and county primary,,,https://www.nj.gov/state/elections/,no,,unverified,No 2027 calendar published yet
+NM,2027-11-02,Regular local election (school and municipal),2027-08-24,2027-08-24,https://www.sos.nm.gov,unknown,,search,Single filing day (inferred from the 70-day rule)
+NY,2027-06-22,County and town primary,,,https://elections.ny.gov,no,,unverified,No 2027 political calendar published yet
+NC,2027-09-14,Some municipal primaries,2027-07-02,2027-07-16,https://www.ncsbe.gov/results-data/candidate-lists,yes,CSV,search,"Filing days from Wake County; exact election days not confirmed"
+NC,2027-11-02,Municipal,2027-07-02,2027-07-16,https://www.ncsbe.gov/results-data/candidate-lists,yes,CSV,search,
+NC,2028-03-07,County offices (2028 primary),2027-12-01,2027-12-17,https://www.ncsbe.gov/results-data/candidate-lists,yes,CSV,unverified,
+ND,,City and school (set locally),,,,unknown,,unverified,
+OH,2027-05-04,Municipal primary,,2027-02-03,,no,,search,Filed with county boards
+OH,2027-11-02,"Municipal, school, township",,2027-08-04,,no,,search,
+OK,2027-02-09,School board primary,2026-12-07,2026-12-09,https://oklahoma.gov/elections,unknown,,official,Filed with county election boards
+OK,2027-04-06,School board general and municipal,,,https://oklahoma.gov/elections,unknown,,search,
+OR,2027-05-18,Special districts and school boards,2027-02-06,2027-03-18,https://secure.sos.state.or.us/orestar,unknown,,search,
+PA,2027-05-18,Municipal and county primary,,,https://www.pa.gov/agencies/vote,no,,unverified,Petition window usually mid-February to early March
+RI,,Few 2027 local elections,,,,unknown,,unverified,
+SC,2027-04-06,Municipal (towns choosing April),,,https://vrems.scvotes.sc.gov/Candidate/CandidateSearch,unknown,web search,search,New law: April or November of odd years
+SC,2027-11-02,Municipal,,,https://vrems.scvotes.sc.gov/Candidate/CandidateSearch,unknown,web search,search,Check whether the candidate search shows emails
+SD,2027-06-01,Municipal and school (June or November),,,https://sdsos.gov,unknown,,unverified,
+TN,2027-08-05,Nashville metro,,,,unknown,,unverified,
+TX,2027-05-01,"Municipal, school, special district",2027-01-13,2027-02-12,https://www.sos.state.tx.us/elections/,form-only,Scanned ballot applications posted by some cities,official,"Fort Worth lookup already built. Application has an optional Public email field"
+TX,2027-11-02,Local general,2027-07-17,2027-08-16,https://www.sos.state.tx.us/elections/,form-only,,search,
+TX,2028-03-07,County offices (2028 primary),2027-11-13,2027-12-13,https://www.sos.state.tx.us/elections/,form-only,,unverified,
+UT,2027-11-02,Municipal (primary 2027-08-10),2027-06-01,2027-06-07,,unknown,City and county pages,search,"Some cities publish candidate emails. Davis County's page is a JavaScript app"
+VT,2027-03-02,Town meeting,,,,unknown,,unverified,
+VA,2027-06-15,"Primary: legislature and county offices",,,https://www.elections.virginia.gov/casting-a-ballot/candidate-list/,yes,XLSX with Campaign Email and Website,unverified,2027 primary date and deadline not confirmed
+VA,2027-11-02,"Legislature, county boards, sheriffs, school boards",,,https://www.elections.virginia.gov/casting-a-ballot/candidate-list/,yes,XLSX with Campaign Email and Website,search,
+WA,2027-02-09,Special elections,,,https://voter.votewa.gov/CandidateList.aspx,yes,CSV export per county,official,
+WA,2027-08-03,"City, school, special district primary",2027-05-03,2027-05-07,https://voter.votewa.gov/CandidateList.aspx,yes,CSV export per county,official,"RCW 42.56.070 bars agencies from handing out lists of individuals for commercial use: check before emailing"
+WA,2027-11-02,"City, school, special district general",2027-05-03,2027-05-07,https://voter.votewa.gov/CandidateList.aspx,yes,CSV export per county,official,
+WV,,"Municipal (moving to even years under 2025 law)",,,https://apps.sos.wv.gov/elections/candidate-search/,unknown,,search,
+WI,2027-04-06,"Municipal, county board, school board, judges",2026-12-01,2027-01-05,https://elections.wi.gov,form-only,CF-1 forms filed with local clerks,search,"Wis. Stat. 11.1304(11) bars commercial use of information from campaign finance statements. Primary 2027-02-16"
+WY,,No regular 2027 local elections found,,,,unknown,,unverified,

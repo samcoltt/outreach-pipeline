@@ -45,6 +45,13 @@ def is_campaign_site(url: str, full_name: str) -> bool:
     return len(last) >= 3 and last in letters(host.rsplit(".", 1)[0])
 
 
+def is_listed_site(url: str | None) -> bool:
+    """A website the official list gives for the candidate. Social pages and government pages don't count."""
+    u = (url or "").strip().lower()
+    host = urlparse(u if "//" in u else "//" + u).netloc.removeprefix("www.")
+    return "." in host and " " not in host and "@" not in host and not host.endswith((".gov", ".us", *NOT_CAMPAIGN))
+
+
 class LimitReached(Exception):
     pass
 
@@ -93,7 +100,7 @@ def search(full_name: str, jurisdiction: str, state: str, key: str) -> list[str]
 def check(c: dict, key: str) -> tuple[dict, bool]:
     """Returns (fields to save, whether a search was spent). Only search-result URLs are looked at."""
     fields, searched = {"enriched_at": now()}, False
-    site = c["website_url"] if c["website_url"] and is_campaign_site(c["website_url"], c["full_name"]) else None
+    site = c["website_url"] if is_listed_site(c["website_url"]) else None  # the official list already says so
     if not site:
         searched = True
         site = next((u for u in search(c["full_name"], c["jurisdiction"] or "", c["state"] or "", key)
