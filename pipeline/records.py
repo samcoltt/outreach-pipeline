@@ -1,13 +1,13 @@
-"""Public-records email lookup, only for candidates checked and found to have NO campaign site.
+"""Public-records email lookup for candidates whose source list has no email.
 
     python -m pipeline records
 
-Order: scrape -> website check (enrich) -> records -> verify. For each approved public-record source,
+Order: scrape -> records -> free checks + website check (enrich) -> paid verify. For each approved public-record source,
 records are matched to contacts by name + jurisdiction + state, and an email is saved only if it is
 written in the record (email_source = the record's URL). Each record file is read once (record_reads).
 Reading handwritten records needs your Claude login, so on GitHub this step only updates statuses.
 
-Candidates with no site and no email get status no_public_email: right away if their source has no
+Candidates with no email get status no_public_email: right away if their source has no
 public-record source (Illinois, Wisconsin), or once that source's filing period has closed.
 """
 import re
@@ -62,7 +62,7 @@ def run() -> str:
         can_read = bool(shutil.which("claude"))
         parsers = {s["id"]: s["parser"] for s in db.select("sources")}
         todo = db.all_rows(db.client().table("contacts").select("*").eq("contact_type", "candidate")
-                           .eq("has_good_website", False).is_("email", "null")
+                           .is_("email", "null").eq("test_run", False)
                            .in_("status", ["new", "no_public_email"]).order("id"))
         notes, open_sources = [], set()
         for mod in RECORD_SOURCES:
@@ -82,7 +82,7 @@ def run() -> str:
                 notes.append(f"{mod.SOURCE['parser']}: FAILED {e!r}"[:200])
         # Still no email: no_public_email, unless a public-record source for them is still filling in.
         left = db.all_rows(db.client().table("contacts").select("id, source_id").eq("contact_type", "candidate")
-                           .eq("has_good_website", False).is_("email", "null").eq("status", "new").order("id"))
+                           .is_("email", "null").eq("test_run", False).eq("status", "new").order("id"))
         marked = [c["id"] for c in left if parsers.get(c["source_id"]) not in open_sources]
         for i in range(0, len(marked), 200):
             db.client().table("contacts").update({"status": "no_public_email"}).in_("id", marked[i:i + 200]).execute()

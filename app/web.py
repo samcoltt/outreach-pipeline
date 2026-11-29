@@ -3,7 +3,7 @@ import html
 import subprocess
 import sys
 from collections import Counter
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import parse_qs
 
@@ -82,15 +82,10 @@ async def show_error(request: Request, exc: Exception):
 @app.get("/")
 def overview(request: Request):
     # ponytail: pages through every row; swap for a SQL count view if this gets slow (50k+ rows)
-    rows = db.all_rows(q("contacts").select("status, verify_status, email, contact_type, has_good_website").order("id"))
+    rows = db.all_rows(q("contacts").select("state, status, verify_status, email, email_check, contact_type, "
+                                            "has_good_website, election_date, test_run").order("id"))
     statuses = Counter(r["status"] for r in rows)
-    cands = [r for r in rows if r["contact_type"] == "candidate"]
-    no_site = [r for r in cands if r["has_good_website"] is False]
-    funnel = [("candidates scraped", len(cands)),
-              ("website checked", sum(r["has_good_website"] is not None for r in cands)),
-              ("no website", len(no_site)),
-              ("email found", sum(bool(r["email"]) for r in no_site)),
-              ("verified", sum(r["verify_status"] == "valid" for r in no_site if r["email"]))]
+    funnel = funnel_by_state(rows)
     verify = Counter(r["verify_status"] if r["email"] else "no email" for r in rows)
     week = Counter(r["type"] for r in db.all_rows(q("events").select("type").gte("occurred_at", ago(days=7)).order("id")))
     midnight = datetime.now().astimezone().replace(hour=0, minute=0, second=0, microsecond=0).isoformat()
@@ -98,8 +93,26 @@ def overview(request: Request):
     pending = q("emails").select("id", count="exact").eq("review_status", "pending").limit(1).execute().count
     sent = week["sent"]
     rates = {k: (f"{week[k] / sent:.1%}" if sent else "-") for k in ("reply", "positive_reply", "bounce", "unsubscribe")}
-    return render(request, "overview.html", funnel=funnel, statuses=statuses, all_statuses=STATUSES, verify=verify, all_verify=VERIFY, week=week, rates=rates,
+    return render(request, "overview.html", funnel=funnel, funnel_steps=FUNNEL, statuses=statuses, all_statuses=STATUSES, verify=verify, all_verify=VERIFY, week=week, rates=rates,
                   bounce_high=sent >= 50 and week["bounce"] / sent > 0.02, sent_today=sent_today or 0, pending=pending or 0)
+
+
+FUNNEL = ["scraped", "has email", "passes free checks", "no website", "verified"]
+
+
+def funnel_by_state(rows: list[dict]) -> list[tuple]:
+    """[(state, [count per FUNNEL step])] for candidates in upcoming elections, then a total row."""
+    today, by = date.today().isoformat(), {}
+    for r in rows:
+        if r["contact_type"] != "candidate" or r["test_run"] or (r["election_date"] or today) < today:
+            continue
+        steps = [True, bool(r["email"]), r["email_check"] == "pass", r["has_good_website"] is False,
+                 r["verify_status"] == "valid"]
+        counts = by.setdefault(r["state"] or "?", [0] * len(FUNNEL))
+        for i in range(len(FUNNEL)):
+            counts[i] += all(steps[:i + 1])
+    out = sorted(by.items(), key=lambda kv: -kv[1][0])
+    return out + [("All", [sum(c[i] for _, c in out) for i in range(len(FUNNEL))])]
 
 
 @app.get("/contacts")

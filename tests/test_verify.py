@@ -24,9 +24,11 @@ def main():
 
     emails = ["good@gmail.com", "catchall@gmail.com", "x@no-mail-here.invalid"]
     rows = db.insert("contacts", [{"full_name": f"Verify Test {i}", "contact_type": "candidate", "email": e,
-                                   "has_good_website": False} for i, e in enumerate(emails)])
+                                   "election_date": "2099-04-06", "has_good_website": False} for i, e in enumerate(emails)])
     rows += db.insert("contacts", [{"full_name": "Has Site", "contact_type": "candidate", "email": "has-site@gmail.com",
                                     "has_good_website": True, "status": "skipped_has_site"}])
+    rows += db.insert("contacts", [{"full_name": "Test Run Row", "contact_type": "candidate", "email": "test-run@gmail.com",
+                                    "election_date": "2099-04-06", "has_good_website": False, "test_run": True}])
     old_cap, old_used = db.get_setting("max_verifications_per_day"), db.get_setting("verify_used_today")
     try:
         db.set_setting("verify_used_today", "")
@@ -45,6 +47,7 @@ def main():
             raise
         except Exception as e:
             assert "contacts_has_site_not_queued" in str(e), e
+        assert "test-run@gmail.com" not in fake.calls, "test_run rows never cost credits"
         print("Contacts with a campaign site are never verified, and the database refuses to draft them.")
 
         try:

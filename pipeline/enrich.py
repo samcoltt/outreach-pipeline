@@ -2,6 +2,7 @@
 
     python -m pipeline enrich --limit 30
 
+Only candidates in an upcoming election whose email passed the free checks are searched.
 Reads Brave's search results only. It never downloads a candidate's website and never collects an
 email from one. Sets has_good_website: true = a campaign site appears in the results (its URL is
 stored, nothing else) and the contact becomes skipped_has_site; false = none found, so the contact
@@ -19,7 +20,7 @@ from urllib.parse import urlparse
 
 import httpx
 
-from pipeline import db
+from pipeline import db, verify
 from pipeline.sources import last_name, now
 
 BRAVE = "https://api.search.brave.com/res/v1/web/search"
@@ -113,8 +114,11 @@ def run(limit: int = 30) -> str:
     searches = checked = sites = 0
     stopped = ""
     try:
+        verify.free_pass()  # free checks first, so searches are only spent on addresses that can work
         todo = (db.client().table("contacts").select("*").is_("enriched_at", "null").eq("contact_type", "candidate")
-                .eq("status", "new").order("election_date").order("id").limit(limit * 3).execute().data)
+                .eq("status", "new").eq("email_check", "pass").eq("test_run", False)
+                .gte("election_date", date.today().isoformat())
+                .order("election_date").order("id").limit(limit * 3).execute().data)
         for c in todo:
             if searches >= limit:
                 break

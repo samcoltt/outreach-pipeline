@@ -2,11 +2,12 @@
 
     python -m pipeline verify
 
-Checks unverified addresses plus any verified more than 30 days ago. Paid checks stop at the
-max_verifications_per_day setting, and never once the account's credit balance hits 0 (the free plan
-is a one-time grant, so this matters). Invalid addresses are never re-checked (no point paying), and
-the database refuses to queue them (constraint contacts_invalid_not_queued). Duplicate addresses
-can't exist: contacts.email is unique.
+Paid credits are spent only on candidates in an upcoming election, whose email passed the free
+checks and who have no campaign site, and only close to sending: at most VERIFY_AHEAD_DAYS worth of
+drafts are kept verified, and an address older than 30 days is re-checked only once its sequence is
+approved and about to be uploaded. test_run rows never reach the paid verifier. Paid checks also stop
+at max_verifications_per_day and never once the credit balance hits 0. Invalid addresses are never
+re-checked, and the database refuses to queue them. contacts.email is unique.
 """
 import os
 import re
@@ -21,6 +22,7 @@ from pipeline.sources import now
 
 FORMAT = re.compile(r"^[a-z0-9._%+'&=-]+@[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}$")
 STALE_DAYS = 30
+VERIFY_AHEAD_DAYS = 3  # keep this many days of drafts (x daily_draft_limit) verified and waiting
 PRE_SEND = {"queued", "drafted", "approved"}  # an invalid address gets pulled back out of these
 
 
@@ -96,6 +98,30 @@ def _used_today() -> int:
     return int(raw.split(":")[1]) if raw.startswith(date.today().isoformat() + ":") else 0
 
 
+def free_pass() -> tuple[int, int]:
+    """Run the free checks on every email not checked yet. Returns (passed, invalid). Costs nothing."""
+    todo = db.all_rows(db.client().table("contacts").select("id, email, status").not_.is_("email", "null")
+                       .is_("email_check", "null").eq("test_run", False).order("id"))
+    passed = invalid = 0
+    for c in todo:
+        result = free_check(c["email"])
+        if result == "pass":
+            db.update("contacts", {"email_check": "pass"}, id=c["id"])
+            passed += 1
+        elif result == "invalid":
+            save(c, "invalid")
+            db.update("contacts", {"email_check": "invalid"}, id=c["id"])
+            invalid += 1
+    return passed, invalid
+
+
+def eligible():
+    """Candidates paid verification may be spent on."""
+    return (db.client().table("contacts").select("id, email, status, verify_status, test_run")
+            .eq("test_run", False).eq("contact_type", "candidate").gte("election_date", date.today().isoformat())
+            .eq("has_good_website", False).neq("verify_status", "invalid").not_.is_("email", "null"))
+
+
 def save(contact: dict, verify_status: str):
     fields = {"verify_status": verify_status, "verified_at": now()}
     if verify_status == "invalid" and contact["status"] in PRE_SEND:
@@ -108,19 +134,26 @@ def run(verifier: Verifier | None = None, ids: list[int] | None = None) -> str:
     verifier = verifier or (MillionVerifier(key) if key else None)
     cap = int(db.get_setting("max_verifications_per_day", "200") or 0)
     used = _used_today()
+    if not ids:
+        free_pass()
     stale = (datetime.now(timezone.utc) - timedelta(days=STALE_DAYS)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    query = (db.client().table("contacts").select("id, email, status, verify_status")
-             .not_.is_("email", "null").neq("verify_status", "invalid")
-             .in_("status", ["new", *PRE_SEND])  # once uploaded, Instantly's bounces take over
-             .eq("has_good_website", False)  # only contacts we'd actually email: checked, no campaign site
-             .or_(f"verified_at.is.null,verified_at.lt.{stale}"))
-    todo = db.all_rows((query.in_("id", ids) if ids else query).order("id"))
+    only = lambda q: (q.in_("id", ids) if ids else q).order("election_date").order("id")
+    # About to be uploaded and the last check is old: check again (nothing else is ever paid for twice).
+    again = db.all_rows(only(eligible().eq("status", "approved").or_(f"verified_at.is.null,verified_at.lt.{stale}")))
+    ready = (eligible().in_("status", ["new", "drafted", "approved"]).in_("verify_status", ["valid", "catch_all"])
+             .limit(1000).execute().data)
+    room = max(VERIFY_AHEAD_DAYS * int(db.get_setting("daily_draft_limit") or 0) - len(ready), 0)
+    first = db.all_rows(only(eligible().eq("status", "new").is_("verified_at", "null")))
+    todo = again + first[:room]
+    held = len(first) - len(first[:room])
 
     run_id = db.insert("runs", {"job": "verify", "summary": "running"})[0]["id"]
     n = {"invalid": 0, "paid": 0, "waiting": 0, "retry": 0}
     out_of_credits = False
     try:
         for c in todo:
+            if c["test_run"]:
+                continue  # test rows never cost credits
             result = free_check(c["email"])
             if result == "invalid":
                 save(c, "invalid")
@@ -142,7 +175,8 @@ def run(verifier: Verifier | None = None, ids: list[int] | None = None) -> str:
         why = ("no MILLIONVERIFIER_API_KEY" if not verifier else "MillionVerifier credits used up" if out_of_credits
                else f"daily cap of {cap} reached")
         summary = (f"{len(todo)} to check: {n['invalid']} invalid, {n['paid']} paid checks, {n['retry']} retry later"
-                   + (f", {n['waiting']} passed free checks and wait ({why})" if n["waiting"] else ""))
+                   + (f", {n['waiting']} passed free checks and wait ({why})" if n["waiting"] else "")
+                   + (f", {held} held until closer to sending" if held else ""))
         db.update("runs", {"finished_at": now(), "ok": True, "summary": summary}, id=run_id)
         return summary
     except Exception as e:

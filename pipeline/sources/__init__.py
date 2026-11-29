@@ -8,7 +8,7 @@ run(name) does the shared work: polite HTTP, saving with dedupe, and the runs/so
 import re
 import string
 import time
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from importlib import import_module
 from pathlib import Path
 from urllib import robotparser
@@ -120,7 +120,10 @@ def save(contacts: list[dict], source_id: int) -> int:
     """Dedupe on email, or on name + jurisdiction + state when there's no email. Returns rows saved.
     Only scraped fields are written, and empty values never overwrite stored ones, so status,
     verify_status, notes and anything enrichment found are kept."""
-    stamp = now()
+    stamp, today = now(), date.today().isoformat()
+    # Candidates whose election has passed are never saved.
+    contacts = [c for c in contacts if c.get("contact_type") != "candidate"
+                or not c.get("election_date") or str(c["election_date"]) >= today]
     for c in contacts:
         c.update(source_id=source_id, scraped_at=stamp, email=(c.get("email") or "").strip().lower() or None)
 

@@ -66,7 +66,7 @@ jobs:
           if [ "$JOB" != daily ]; then python -m pipeline "$JOB" | tee -a "$GITHUB_STEP_SUMMARY"; exit; fi
           # In order. A failed step is reported but the later ones still run; the run fails at the end.
           failed=0
-          for step in "scrape" "enrich --limit 30" "records" "verify"; do
+          for step in "scrape" "records" "enrich --limit 30" "verify"; do
             echo "#### $step" >> "$GITHUB_STEP_SUMMARY"
             python -m pipeline $step | tee -a "$GITHUB_STEP_SUMMARY" || failed=1
           done
