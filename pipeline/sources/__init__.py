@@ -18,7 +18,10 @@ import httpx
 
 from pipeline import db
 
-NAMES = ["openstates", "cook", "chicago", "dupage", "will", "kane", "madison", "fortworth", "dane"]
+NAMES = ["openstates", "cook", "chicago", "dupage", "will", "kane", "madison", "fortworth", "dane",
+         "indiana", "washington", "louisiana", "virginia", "northcarolina"]
+# Federal races are left out: we sell to local, county and state candidates.
+FEDERAL = re.compile(r"\bU\.? ?S\.?\s|united states|\bpresident of the united|^federal\b|^congressional\b|\bcongress\b", re.I)
 USER_AGENT = "Mozilla/5.0 (compatible; CapitalWebDesigns-research/1.0; +https://capitalwebdesigners.com/contact)"
 CACHE = Path(__file__).resolve().parents[2] / "cache"
 PER_HOST_GAP = 2.0  # seconds between requests to the same host (CLAUDE.md rule)
@@ -125,11 +128,19 @@ def save(contacts: list[dict], source_id: int) -> int:
     contacts = [c for c in contacts if c.get("contact_type") != "candidate"
                 or not c.get("election_date") or str(c["election_date"]) >= today]
     for c in contacts:
-        c.update(source_id=source_id, scraped_at=stamp, email=(c.get("email") or "").strip().lower() or None)
+        email = (c.get("email") or "").strip().lower() or None
+        c.update(source_id=source_id, scraped_at=stamp, email=email,
+                 email_source=c.get("source_url") if email else None)  # every email keeps where it came from
 
     by_email = list({c["email"]: c for c in contacts if c["email"]}.values())
-    if by_email:
-        db.upsert("contacts", by_email, on_conflict="email")
+    # A bulk upsert writes every column it sends, so leave empty values out and send rows with the same columns together.
+    shapes: dict[tuple, list[dict]] = {}
+    for c in by_email:
+        row = {k: v for k, v in c.items() if v is not None}
+        shapes.setdefault(tuple(row), []).append(row)
+    for rows in shapes.values():
+        for i in range(0, len(rows), 500):
+            db.upsert("contacts", rows[i:i + 500], on_conflict="email")
 
     no_email = list({(c["full_name"], c["jurisdiction"], c["state"]): c for c in contacts if not c["email"]}.values())
     if no_email:
