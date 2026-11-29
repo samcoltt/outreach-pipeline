@@ -113,3 +113,4 @@ The look is dark, dense, clean and data-first: tables and numbers, not decoratio
 - Ask before adding a paid service or a heavy dependency.
 - At the end of each step, say what you built, how to test it (the "done when" check), and what comes next.
 - When something fails, say plainly what broke and why before fixing it.
+- At the end of every session, update STATUS.md in the repo root with: what was built or changed, current funnel numbers per state, open problems, and decisions made. Keep it under one page; newest entry first.
