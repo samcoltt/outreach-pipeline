@@ -44,6 +44,9 @@ def main():
     assert o.holder(email="ann@gmail.com", won=date(2024, 11, 5), years=2, **kw) is None  # seat was up in Nov 2026
     assert o.holder(email="mayor@townofx.gov", won=date(2025, 11, 4), years=4, **kw) is None  # government address
     assert o.holder(email="", won=date(2025, 11, 4), years=4, **kw) is None
+    assert o.holder(email="ann@gmail.com", won=date(2024, 11, 5), years=None, **kw) is None  # maybe up in Nov 2026
+    assert o.holder(email="ann@gmail.com", won=date(2025, 11, 4), years=None, **kw)["next_election"] is None
+    assert o.va_place("City of Norfolk - Ward 2") == "norfolk city" and o.va_place("State Senate District 1") == ""
 
     # re-elected: one row, newest win and its email
     a = o.holder(email="old@gmail.com", won=date(2023, 11, 7), years=4, **kw)
@@ -58,6 +61,13 @@ def main():
     for bad in ("It could come out of your office budget.", "Taxpayers would love it.", "The city endorses this."):
         assert writer.PUBLIC.search(bad), bad
     assert not writer.PUBLIC.search("A simple site where people in town can follow your work.")
+    # we don't know who has a site: never say or imply they don't
+    for bad in ("I noticed you don't have a website.", "Running without a site is hard.", "You have no website yet.",
+                "I couldn't find your site.", "Since you haven't got a site,"):
+        assert writer.NO_SITE.search(bad), bad
+    for ok in ("Whether it's a new site or a better one, I can help.", "Techno sites are fun.", "Know someone who needs one?"):
+        assert not writer.NO_SITE.search(ok), ok
+    assert "Has a campaign website" not in f and "Has a personal or campaign website" not in f
     print("officeholders: all checks pass")
 
 

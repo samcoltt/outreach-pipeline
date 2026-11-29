@@ -2,6 +2,38 @@
 
 Newest entry first. Updated at the end of every session.
 
+## 2026-11-29 (evening): website check off, office tiers, Washington held
+
+**Built or changed**
+- Playwright MCP added (project `.mcp.json` and user scope, connected; its tools load after a Claude Code restart). Production scrapers stay plain httpx. Claude in Chrome is no longer used for scraping.
+- VA 2023–24 loaded from the historical results GraphQL API (verified General Election winners only). VA is now 2,054 officeholders.
+- Website check off (`website_check_enabled` = false). It's out of the daily workflow, the queue, the funnels and the writer's facts. The code is kept. **19 moved back from skipped_has_site** (officeholders NC 7, WA 1; candidates IL 10, KY 1).
+- Writer: never says or implies the person has no website. The offer works for a new site or a better one. Prompt rule plus an automated check (`NO_SITE`).
+- Office tiers (migration 012): an `office_tiers` pattern table, editable on Settings, with `office_tier` on every contact (set automatically). Unmatched offices default to tier 2 and are listed under "Needs a tier" on Settings. One `send_order` view drives verification and the writer: Washington last, officeholders, tier, smallest race, soonest next election, state.
+- `send_washington` = false: the Instantly push skips WA contacts while it's off.
+- Verification takes only the top of the send queue (cap still 0). The Overview shows tier counts by state, the MillionVerifier balance, the credits the next 30 days need, and a warning under 200.
+
+**Send queue (officeholders still serving)**
+
+| State | Found | Free checks | Verified | In queue | Tier 1 | Tier 2 | Tier 3 | Needs a tier |
+|---|---|---|---|---|---|---|---|---|
+| NC | 2878 | 2840 | 47 | 2836 | 2477 | 109 | 250 | 41 |
+| VA | 2054 | 2020 | 0 | 2020 | 1312 | 560 | 148 | 135 |
+| LA | 1166 | 1150 | 3 | 1150 | 610 | 237 | 303 | 189 |
+| WA (held) | 4131 | 4045 | 11 | 4045 | 2514 | 317 | 1214 | 141 |
+
+Candidates in the queue: LA 286, KY 2.
+
+**Open problems**
+- Utah is blocked. vote.utah.gov returns 403 to our scraper (respected, not worked around), and the 2023/2025 lists exist only as city PDF notices or scans.
+- MillionVerifier: balance is 437. At 25 a day, the next 30 days need about 689, so buy credits before turning verification on. The balance also dropped more than our own checks explain (499 to 475 earlier, now 437); check MillionVerifier's usage log.
+- 506 queued contacts need a tier (mostly LA party committee seats, WA state legislators, NC "City of X Commissioner"). Sort them on Settings.
+- 10 "unknown" verifications are held out. LA unopposed winners are still excluded.
+
+**Decisions**
+- When several tier patterns match, the highest tier wins ("Fire District Commissioner" = 3). LA RPEC/DPEC committee members = tier 3.
+- Credits needed = daily_draft_limit × 30 − contacts already verified within 30 days.
+
 ## 2026-11-29 (afternoon): pivot to current officeholders
 
 **Built or changed**
@@ -11,30 +43,6 @@ Newest entry first. Updated at the end of every session.
 - Writer: officeholder facts; a rule and an automated check against implying government endorsement or public money. Angles now carry an audience. 3 new officeholder angles are proposed and waiting for you on the Angles page.
 - Overview has an officeholder funnel. Migrations 010–011.
 - Fix found during the load: WA counties spell shared districts differently. Races are now merged by seat number and candidate. NC and WA were reloaded.
-
-**Funnel (officeholders still serving)**
-
-| State | Found | Passes free checks | Website checked | No website | Verified | Queued |
-|---|---|---|---|---|---|---|
-| WA | 4131 | 4045 | 24 | 23 | 11 | 11 |
-| NC | 2878 | 2840 | 123 | 116 | 47 | 47 |
-| LA | 1176 | 1160 | 3 | 3 | 3 | 3 |
-| VA | 633 | 623 | 0 | 0 | 0 | 0 |
-| All | 8818 | 8668 | 150 | 142 | 61 | 61 |
-
-Candidates: 1,493 in upcoming elections (unchanged; LA runoff still skipped).
-
-**Open problems**
-- Done-when not met: 61 verified, not 500. Your choice was a small batch, because Instantly and the settings aren't ready and checks go stale after 30 days. Verification is paused again (`max_verifications_per_day` = 0). MillionVerifier balance: 475. Brave: 283/999 used in 31 days.
-- 10 came back "unknown" from MillionVerifier. They're held out of the queue.
-- Website check false matches: some "sites" are a namesake's business or an obituary. These people get skipped, so no wrong email goes out, but leads are lost.
-- Not loaded: VA 2023–24 (the historical site is a GraphQL app), Utah county lists, and the Nov 2026 winners once they're certified.
-- VA towns and LA judges/unexpired terms have no known term length, so next_election is blank and they sort last.
-
-**Decisions**
-- Certified results only: LA unopposed winners have no vote count and are left out. Say if you want them in.
-- Optimizer-proposed angles have no audience, so they apply to both candidates and officeholders.
-- An email that was on a candidate row and is now an officeholder row becomes an officeholder (3 LA rows).
 
 ## 2026-11-29 (morning)
 

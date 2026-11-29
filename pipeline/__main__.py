@@ -6,7 +6,7 @@ JOBS = {
     "officeholders": "Load current officeholders: certified 2023-2025 winners with a list email (NC, WA, VA, LA)",
     "records": "Find emails in public records for candidates with no site (reads handwriting locally with Claude)",
     "verify": "Check email addresses (MX + MillionVerifier)",
-    "enrich": "Website check: does each candidate have a campaign site? (Brave Search results only)",
+    "enrich": "Website check (OFF unless website_check_enabled = true; kept for later)",
     "write": "Draft and humanize email sequences (runs locally)",
     "push": "Send approved sequences to Instantly",
     "stats": "Pull replies, bounces and unsubscribes from Instantly",

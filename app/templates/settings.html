@@ -16,4 +16,36 @@
   {% endfor %}
   <button class="primary">Save</button>
 </form>
+
+<h2>Office tiers <span class="muted">send order: tier 1 first. Postgres regular expressions, matched against
+  "office jurisdiction", case-insensitive. When several match, the highest tier wins. No match = tier 2.</span></h2>
+{% if tier_error %}<div class="alert">Not saved: {{ tier_error }}</div>{% endif %}
+<form method="post" action="/tiers" class="panel">
+  <table class="grid">
+    <thead><tr><th>Pattern</th><th class="num">Tier</th><th>Note</th></tr></thead>
+    <tbody>
+      {% for t in tiers %}
+      <tr><td><input name="pattern:{{ t.id }}" value="{{ t.pattern }}" size="60"></td>
+          <td class="num"><input name="tier:{{ t.id }}" value="{{ t.tier }}" size="2"></td>
+          <td><input name="note:{{ t.id }}" value="{{ t.note or '' }}" size="40"></td></tr>
+      {% endfor %}
+      {% for i in range(3) %}
+      <tr><td><input name="pattern:new{{ i }}" placeholder="new pattern, e.g. \ychief of police" size="60"></td>
+          <td class="num"><input name="tier:new{{ i }}" size="2"></td><td><input name="note:new{{ i }}" size="40"></td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  <p class="muted">Clear a pattern to delete it. Saving re-tiers every contact (about 2 seconds).</p>
+  <button class="primary">Save tiers</button>
+</form>
+
+<h2 id="needs-tier">Needs a tier <span class="muted">{{ untiered_total }} contacts in the send queue match no pattern (sorted as tier 2)</span></h2>
+<div class="panel">
+  <table class="grid">
+    <thead><tr><th>Office</th><th>State</th><th class="num">Contacts</th></tr></thead>
+    <tbody>
+      {% for (office, state), n in untiered %}<tr><td>{{ office }}</td><td>{{ state }}</td><td class="num">{{ n }}</td></tr>{% endfor %}
+    </tbody>
+  </table>
+</div>
 {% endblock %}

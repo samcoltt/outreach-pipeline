@@ -20,13 +20,14 @@ import zipfile
 from collections import Counter
 from datetime import date, timedelta
 from email.utils import parsedate_to_datetime
+from urllib.parse import urlparse
 
 import httpx
 import openpyxl
 from bs4 import BeautifulSoup
 
 from pipeline import db
-from pipeline.sources import FEDERAL, cache_raw, candidate, get, louisiana, northcarolina, now, save, tidy_name, virginia
+from pipeline.sources import FEDERAL, USER_AGENT, _allowed, _wait_turn, cache_raw, candidate, get, louisiana, northcarolina, now, save, tidy_name, virginia
 
 WRITE_IN = re.compile(r"write[- ]?in|^over ?votes|^under ?votes", re.I)
 GOV = re.compile(r"\.(gov|mil|edu|us)$|gov|cityof|townof|countyof|villageof|parish|k12|schools|^co\.|^ci\.")
@@ -59,7 +60,9 @@ def holder(*, full_name, office, jurisdiction, state, email, phone, list_url, wo
     if "@" not in email or gov_email(email):
         return None
     start, end, nxt = term(state, won, years)
-    if end <= date.today() or (nxt and nxt <= date.today()):
+    # Unknown length: if even a 2-year term would have been back on the ballot by now, they may be out of office.
+    shortest = won.replace(year=won.year + (years or 2))
+    if end <= date.today() or (nxt or shortest) <= date.today():
         return None
     c = candidate(full_name=full_name, office=office, jurisdiction=jurisdiction, state=state, contact_type="officeholder",
                   election_date=won.isoformat(), email=email, phone=phone or None, website_url=website or None,
@@ -212,13 +215,24 @@ def wa() -> list[dict]:
     return out
 
 
-# ---------- Virginia: ELECT candidate lists + ENR official results (2025; 2023-2024 live on another system) ----------
+# ---------- Virginia: ELECT candidate lists + official results ----------
+# 2025: ENR "Election Winners" file. 2023-2024: ELECT's historical elections database, through the
+# GraphQL API behind historical.elections.virginia.gov (only contests ELECT has verified).
 
 VA_ENR = "https://enr.elections.virginia.gov/results/public/api/elections/virginia/{slug}"
 VA_CDN = "https://enr.elections.virginia.gov/cdn/results/{jur}/{blob}"
-VA_ELECTIONS = {"2025-November-General": (date(2025, 11, 4), [
-    "https://www.elections.virginia.gov/casting-a-ballot/previous-candidate-lists/november-4-2025-gen-elect-local-offices/",
-    "https://www.elections.virginia.gov/casting-a-ballot/previous-candidate-lists/november-4-2025-gen-elect-house-of-del/"])}
+VA_HISTORY = "https://historical.elections.virginia.gov/api/graphql_pr"
+VA_LISTS = "https://www.elections.virginia.gov/casting-a-ballot/previous-candidate-lists/"
+VA_ELECTIONS = [  # (results, election day, candidate list pages)
+    (2023, date(2023, 11, 7), ["2023-november-general-election---local-candidates/", "2023-november-general-election---ga-candidates/"]),
+    (2024, date(2024, 11, 5), ["november-5-2024-general-election-local/"]),
+    ("2025-November-General", date(2025, 11, 4), ["november-4-2025-gen-elect-local-offices/", "november-4-2025-gen-elect-house-of-del/"]),
+]
+VA_SEARCH = """query SearchContests($pagination: Pagination!, $filters: SearchFilters!) {
+  search(pagination: $pagination, filters: $filters) {
+    meta { totalPages }
+    results { nSeats isSpecial verifiedAt event { startDate type { name } } division { displayName }
+              candidates { displayName nVotes isWinner isWriteIn candidate { pseudocandidate } } } } }"""
 
 
 def va_years(office: str) -> int | None:
@@ -232,50 +246,122 @@ def va_years(office: str) -> int | None:
     return 4
 
 
+def va_place(name: str) -> str:
+    """A locality as the candidate lists write it: 'City of Norfolk - Ward 2' -> 'norfolk city'; '' for state districts."""
+    head = name.split(" - ")[0].strip().lower()
+    if m := re.match(r"city of (.+)", head):
+        return f"{m[1]} city"
+    return head if re.search(r"\b(county|city)$", head) else ""
+
+
+def post_json(url: str, payload: dict) -> dict:
+    """POST with the same manners as sources.get: robots.txt, 2 seconds per host, our User-Agent."""
+    if not _allowed(url):
+        raise PermissionError(f"robots.txt disallows {url}")
+    _wait_turn(urlparse(url).netloc)
+    r = httpx.post(url, json=payload, headers={"User-Agent": USER_AGENT}, timeout=120)
+    r.raise_for_status()
+    data = r.json()
+    if data.get("errors"):
+        raise RuntimeError(f"{url}: {data['errors'][:2]}")
+    return data["data"]
+
+
+def va_won_history(year: int) -> tuple[dict, str, int]:
+    """{winner name: [(locality, votes per seat, special)]} for one year's general elections, the source,
+    and how many contests were left out because ELECT hasn't verified them yet."""
+    filters = {"global": {"years": {"from": year, "to": year}}, "contests": {"candidates": [], "divisions": [], "offices": []},
+               "voterStats": False, "specialElectionsOnly": False, "stages": []}
+    won, unverified, page, pages = {}, 0, 1, 1
+    while page <= pages:
+        data = post_json(VA_HISTORY, {"query": VA_SEARCH, "variables": {"pagination": {"page": page, "size": 100}, "filters": filters}})
+        cache_raw("officeholders_va", f"history_{year}_p{page}.json", json.dumps(data))
+        pages = data["search"]["meta"]["totalPages"]
+        for c in data["search"]["results"]:
+            if c["event"]["type"]["name"] != "General Election":
+                continue
+            if not c["verifiedAt"]:
+                unverified += 1
+                continue
+            total = next((x["nVotes"] for x in c["candidates"] if (x["candidate"] or {}).get("pseudocandidate") == "TOTAL_VOTES"), 0)
+            for x in c["candidates"]:
+                if x["isWinner"] and not x["isWriteIn"] and not (x["candidate"] or {}).get("pseudocandidate"):
+                    won.setdefault(norm(x["displayName"]), []).append(
+                        (va_place(c["division"]["displayName"]), (total or 0) // max(c["nSeats"] or 1, 1), c["isSpecial"]))
+        page += 1
+    return won, f"{VA_HISTORY} (search {year}, verified contests)", unverified
+
+
+def va_won_enr(slug: str) -> tuple[dict, str] | None:
+    meta = get(VA_ENR.format(slug=slug)).json()
+    if not meta.get("isOfficialResults"):
+        print(f"VA {slug}: results not official yet, skipped")
+        return None
+    blobs = {r["reportName"]: r["blobName"] for c in meta["publicReportCategories"] for r in c["reports"]}
+    files = {}
+    for name in ("Election Winners", "Election Results"):
+        url = VA_CDN.format(jur=meta["jurisdictionId"], blob=blobs[name])
+        files[name] = (url, list(csv.DictReader(io.StringIO(get(url).content.decode("utf-8-sig")))))
+        cache_raw("officeholders_va", f"{slug} {name}.csv", json.dumps(files[name][1]))
+    totals, by_cand = Counter(), {}
+    for r in files["Election Results"][1]:
+        race = (r["OfficeId"], r["DistrictId"])
+        totals[race] += int(r["TOTAL_VOTES"] or 0) // max(int(r["NumberOfSeats"] or 1), 1)
+        by_cand[r["CandidateId"]] = race
+    won = {}
+    for w in files["Election Winners"][1]:
+        won.setdefault(norm(w["BallotName"]), []).append(
+            (w["Locality"].strip().lower(), totals[by_cand.get(w["CandidateId"])], False))
+    return won, files["Election Winners"][0]
+
+
+VA_COLUMNS = {"Locality Name": "Locality", "Name": "Candidate Name", "Email": "Campaign Email", "Phone": "Campaign Phone",
+              "Campaign Day Time Phone": "Campaign Phone", "Website": "Campaign Website"}
+
+
+def va_list(page: str) -> tuple[list, str]:
+    """(rows, xlsx url) of one ELECT candidate list. The statewide lists get a 'Virginia' locality."""
+    soup = BeautifulSoup(get(VA_LISTS + page).text, "html.parser")
+    link = next(a["href"] for a in soup.find_all("a", href=True) if a["href"].lower().endswith(".xlsx"))
+    link = link if link.startswith("http") else "https://www.elections.virginia.gov" + link
+    data = get(link).content
+    cache_raw("officeholders_va", link.rsplit("/", 1)[1], data)
+    rows = [list(r) for r in openpyxl.load_workbook(io.BytesIO(data), read_only=True).active.iter_rows(values_only=True)]
+    head = next(i for i, r in enumerate(rows) if "Candidate Name" in r or "Name" in r)
+    rows[head] = [VA_COLUMNS.get(str(h).strip(), h) for h in rows[head]]  # each year names its columns differently
+    if "Locality" not in rows[head]:
+        rows = [r + ["Locality" if i == head else "Virginia"] for i, r in enumerate(rows)]
+    return rows, link
+
+
 def va() -> list[dict]:
     out = []
-    for slug, (day, pages) in VA_ELECTIONS.items():
-        meta = get(VA_ENR.format(slug=slug)).json()
-        if not meta.get("isOfficialResults"):
-            print(f"VA {slug}: results not official yet, skipped")
-            continue
-        blobs = {r["reportName"]: r["blobName"] for c in meta["publicReportCategories"] for r in c["reports"]}
-        files = {}
-        for name in ("Election Winners", "Election Results"):
-            url = VA_CDN.format(jur=meta["jurisdictionId"], blob=blobs[name])
-            files[name] = (url, list(csv.DictReader(io.StringIO(get(url).content.decode("utf-8-sig")))))
-            cache_raw("officeholders_va", f"{slug} {name}.csv", json.dumps(files[name][1]))
-        totals, by_cand = Counter(), {}
-        for r in files["Election Results"][1]:
-            race = (r["OfficeId"], r["DistrictId"])
-            totals[race] += int(r["TOTAL_VOTES"] or 0) // max(int(r["NumberOfSeats"] or 1), 1)
-            by_cand[r["CandidateId"]] = race
-        won = {}
-        for w in files["Election Winners"][1]:
-            won.setdefault(norm(w["BallotName"]), []).append((w["Locality"].strip().lower(), totals[by_cand.get(w["CandidateId"])]))
+    for results, day, pages in VA_ELECTIONS:
+        if isinstance(results, int):
+            won, result_url, unverified = va_won_history(results)
+            print(f"VA {results}: {unverified} general-election contests not verified by ELECT yet, left out")
+        else:
+            got = va_won_enr(results)
+            if not got:
+                continue
+            won, result_url = got
         for page in pages:
-            soup = BeautifulSoup(get(page).text, "html.parser")
-            link = next(a["href"] for a in soup.find_all("a", href=True) if a["href"].lower().endswith(".xlsx"))
-            link = link if link.startswith("http") else "https://www.elections.virginia.gov" + link
-            data = get(link).content
-            cache_raw("officeholders_va", link.rsplit("/", 1)[1], data)
-            rows = [list(r) for r in openpyxl.load_workbook(io.BytesIO(data), read_only=True).active.iter_rows(values_only=True)]
+            rows, link = va_list(page)
             head = next(r for r in rows if "Candidate Name" in r)
-            if "Locality" not in head:  # the House of Delegates list is statewide
-                rows = [r + ["Virginia" if r is not head else "Locality"] for r in rows]
-                head = rows[next(i for i, r in enumerate(rows) if "Candidate Name" in r)]
             special = set()  # filling the rest of someone else's term: length unknown
             if "Special Office Term Expiration Date" in head:
                 i, n = head.index("Special Office Term Expiration Date"), head.index("Candidate Name")
                 special = {norm(str(r[n] or "")) for r in rows if r is not head and r[i]}
             for c in virginia.parse(rows, day.isoformat(), link):
-                hits = [v for loc, v in won.get(norm(c["full_name"]), []) if not loc or loc == c["jurisdiction"].lower()]
+                n = norm(c["full_name"])
+                hits = [(v, sp) for loc, v, sp in won.get(n, []) if not loc or loc == c["jurisdiction"].lower()]
                 if not hits:
                     continue
+                votes, was_special = hits[0]
                 h = holder(full_name=c["full_name"], office=c["office"], jurisdiction=c["jurisdiction"], state="VA",
                            email=c["email"], phone=c["phone"], list_url=link, won=day,
-                           years=None if norm(c["full_name"]) in special else va_years(c["office"]),
-                           votes=hits[0] or None, result_url=files["Election Winners"][0], website=c["website_url"])
+                           years=None if n in special or was_special else va_years(c["office"]),
+                           votes=votes or None, result_url=result_url, website=c["website_url"])
                 if h:
                     out.append(h)
     return out
@@ -364,8 +450,8 @@ STATES = {
            "Emails from NCSBE candidate lists; winners from the canvassed results_pct files. No commercial-use limits found."),
     "WA": (wa, "VoteWA + SOS results: certified winners 2023-2025", "https://voter.votewa.gov/CandidateList.aspx",
            "RCW 42.56.070 bars agencies from giving out lists of individuals for commercial purposes; Sam chose to include WA."),
-    "VA": (va, "Virginia ELECT: certified winners 2025", "https://enr.elections.virginia.gov/results/public/virginia",
-           "Emails from ELECT candidate lists; winners from ENR 'Election Winners' (official). 2023-2024 not loaded yet."),
+    "VA": (va, "Virginia ELECT: certified winners 2023-2025", "https://enr.elections.virginia.gov/results/public/virginia",
+           "Emails from ELECT candidate lists; winners from ENR 'Election Winners' (2025) and ELECT's historical database, verified contests only (2023-24)."),
     "LA": (la, "Louisiana SOS: certified winners 2023-2025", "https://voterportal.sos.la.gov/graphical",
            "Winners = 'Elected' in official SOS results. Unopposed winners have no vote count and are left out."),
 }

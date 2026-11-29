@@ -36,6 +36,11 @@ STATE_NAMES = {"IL": "Illinois", "WI": "Wisconsin", "TX": "Texas", "NC": "North 
 PUBLIC = re.compile(r"public (funds|money|dollars)|taxpayer|tax dollars|(city|county|town|district|office|school|government) "
                     r"(funds|budget|money|account)|official (city|county|town|government|state) (web)?site|"
                     r"\bendorse|\bon behalf of the (city|county|town|state|district)|approved by the (city|county|state)", re.I)
+# We don't know who has a site, so a draft must never say or imply that they don't.
+NO_SITE = re.compile(r"(don'?t|do not|doesn'?t|does not|never) (yet )?(have|had|own|got) (a |an |any )?(own |personal |campaign )?"
+                     r"(web ?site|site|web presence|online presence)|\bno (web ?site|site|web presence|online presence)\b|"
+                     r"without (a |an |any )?(web ?site|site|web presence)|(haven'?t|have not|hasn'?t) (got |built |set up )?(a |an )?(web ?site|site)|"
+                     r"lack(s|ing)? (a |an )?(web ?site|site)|(couldn'?t|could not|can'?t|cannot) find (a |an |any |your )?(web ?site|site)", re.I)
 SPAM = ["act now", "limited time", "urgent", "guarantee", "risk-free", "risk free", "100%", "click here", "buy now",
         "no obligation to", "winner", "congratulations", "cash", "cheap", "best price", "once in a lifetime",
         "dear friend", "amazing", "incredible", "skyrocket", "game-changer", "game changer", "don't miss", "hurry"]
@@ -132,15 +137,14 @@ def make_writer(name: str, settings: dict) -> Writer:
 # ---------- building the prompt and the sent text ----------
 
 def facts(c: dict) -> dict:
-    site = {True: "yes", False: "no (or only social media)"}.get(c.get("has_good_website"))
     held = c["contact_type"] == "officeholder"
     rows = {"Name": c["full_name"], "First name": c.get("first_name"), ("Holds" if held else "Running for"): c.get("office"),
             "Where": c.get("jurisdiction"), "State": STATE_NAMES.get(c.get("state"), c.get("state")),
             "Type": {"candidate": "candidate in an upcoming election", "officeholder": "current officeholder"}.get(c["contact_type"]),
             ("Won the election on" if held else "Election date"): c.get("election_date"),
             # only when the term length is published; the exact date is approximate, so only the year
-            "Seat is next on the ballot in": held and (c.get("next_election") or "")[:4],
-            ("Has a personal or campaign website" if held else "Has a campaign website"): site}
+            "Seat is next on the ballot in": held and (c.get("next_election") or "")[:4]}
+    # Whether they have a website is unknown (no website check), so it's never a fact for the writer.
     return {k: v for k, v in rows.items() if v}
 
 
@@ -198,6 +202,8 @@ def check_email(step: int, subject: str, body: str, allowed: str, settings: dict
     known = set(re.findall(r"[\w'’-]+", allowed.lower()))
     if new := sorted(w for w in proper_nouns(text) - COMMON if w.lower() not in known):
         problems.append("names not in the contact row or settings: " + ", ".join(new))
+    if NO_SITE.search(text):
+        problems.append("says or implies they have no website: " + NO_SITE.search(text).group(0))
     if PUBLIC.search(text):
         problems.append("implies a government endorsement or public money: " + PUBLIC.search(text).group(0))
     if not humanized:
@@ -237,19 +243,15 @@ def drafted_today() -> int:
 
 
 def todo(n: int, contact: int | None) -> list[dict]:
-    # Only candidates checked and found to have NO campaign site (the database also enforces this).
-    q = db.client().table("contacts").select("*").not_.is_("email", "null").eq("has_good_website", False)
+    # The send queue, top first (the send_order view: Washington last, officeholders, tier, smallest race...).
+    q = db.client().table("send_order").select("*")
     if contact:
         rows = q.eq("id", contact).neq("verify_status", "invalid").execute().data
         if rows and db.select("emails", contact_id=contact):
             raise RuntimeError(f"contact {contact} already has drafts")
         return rows
-    # Officeholders first (seat up in 2027, then 2028, then later; smallest races first), then candidates.
-    today = date.today().isoformat()
     rows = (q.eq("status", "new").in_("verify_status", ["valid", "catch_all"])
-            .or_(f"contact_type.eq.candidate,and(term_end.gt.{today},or(next_election.is.null,next_election.gt.{today}))")
-            .order("contact_type", desc=True).order("next_election_year").order("jurisdiction_votes")
-            .order("election_date").order("id").limit(n * 3 + 50).execute().data)
+            .order("queue_rank").limit(n * 3 + 50).execute().data)
     blocked = {r["email"].lower() for r in db.all_rows(db.client().table("do_not_contact").select("email").order("email"))}
     return [c for c in rows if c["email"].lower() not in blocked][:n]
 

@@ -1,18 +1,20 @@
 """Dashboard routes. Every page reads Supabase live."""
 import html
+import os
 import subprocess
+import time
 import sys
 from collections import Counter
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
-from urllib.parse import parse_qs
+from urllib.parse import parse_qs, quote
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from pipeline import db, optimizer, sources as pipeline_sources, writer, records
+from pipeline import db, optimizer, sources as pipeline_sources, writer, records, verify as pipeline_verify
 from pipeline.__main__ import JOBS
 
 HERE = Path(__file__).parent
@@ -25,7 +27,9 @@ VERIFY = ["unverified", "valid", "invalid", "catch_all", "unknown"]
 TYPES = ["candidate", "officeholder"]
 WEBSITE = {"has site": ("eq", True), "no site": ("eq", False), "not checked": ("is_", "null")}
 HAS_EMAIL = {"has email": ("not_is", "null"), "no email": ("is_", "null")}
-CHOICES = {"writer": ["claude", "ollama"], "auto_approve": ["false", "true"], "instantly_enabled": ["false", "true"], "kill_switch": ["off", "on"]}
+CHOICES = {"writer": ["claude", "ollama"], "auto_approve": ["false", "true"], "instantly_enabled": ["false", "true"], "kill_switch": ["off", "on"],
+           "website_check_enabled": ["false", "true"], "send_washington": ["false", "true"]}
+LOW_CREDITS = 200  # warn on Overview below this MillionVerifier balance
 LONG_TEXT = {"footer_address", "offer_text"}
 
 
@@ -87,6 +91,9 @@ def overview(request: Request):
     statuses = Counter(r["status"] for r in rows)
     funnel = funnel_by_state(rows)
     oh_funnel = officeholder_funnel(rows)
+    queue = db.all_rows(q("send_order").select("state, office_tier, office_tier_id, verify_status, verified_at, status").order("queue_rank"))
+    tiers = tier_counts(queue)
+    credits = credit_outlook(queue)
     verify = Counter(r["verify_status"] if r["email"] else "no email" for r in rows)
     week = Counter(r["type"] for r in db.all_rows(q("events").select("type").gte("occurred_at", ago(days=7)).order("id")))
     midnight = datetime.now().astimezone().replace(hour=0, minute=0, second=0, microsecond=0).isoformat()
@@ -94,11 +101,12 @@ def overview(request: Request):
     pending = q("emails").select("id", count="exact").eq("review_status", "pending").limit(1).execute().count
     sent = week["sent"]
     rates = {k: (f"{week[k] / sent:.1%}" if sent else "-") for k in ("reply", "positive_reply", "bounce", "unsubscribe")}
-    return render(request, "overview.html", funnel=funnel, funnel_steps=FUNNEL, oh_funnel=oh_funnel, oh_steps=OH_FUNNEL, statuses=statuses, all_statuses=STATUSES, verify=verify, all_verify=VERIFY, week=week, rates=rates,
+    return render(request, "overview.html", funnel=funnel, funnel_steps=FUNNEL, oh_funnel=oh_funnel, oh_steps=OH_FUNNEL, tiers=tiers, credits=credits,
+                  low_credits=LOW_CREDITS, statuses=statuses, all_statuses=STATUSES, verify=verify, all_verify=VERIFY, week=week, rates=rates,
                   bounce_high=sent >= 50 and week["bounce"] / sent > 0.02, sent_today=sent_today or 0, pending=pending or 0)
 
 
-FUNNEL = ["scraped", "has email", "passes free checks", "no website", "verified"]
+FUNNEL = ["scraped", "has email", "passes free checks", "verified"]
 
 
 def funnel_by_state(rows: list[dict]) -> list[tuple]:
@@ -107,8 +115,7 @@ def funnel_by_state(rows: list[dict]) -> list[tuple]:
     for r in rows:
         if r["contact_type"] != "candidate" or r["test_run"] or (r["election_date"] or today) < today:
             continue
-        steps = [True, bool(r["email"]), r["email_check"] == "pass", r["has_good_website"] is False,
-                 r["verify_status"] == "valid"]
+        steps = [True, bool(r["email"]), r["email_check"] == "pass", r["verify_status"] in ("valid", "catch_all")]
         counts = by.setdefault(r["state"] or "?", [0] * len(FUNNEL))
         for i in range(len(FUNNEL)):
             counts[i] += all(steps[:i + 1])
@@ -116,7 +123,7 @@ def funnel_by_state(rows: list[dict]) -> list[tuple]:
     return out + [("All", [sum(c[i] for _, c in out) for i in range(len(FUNNEL))])]
 
 
-OH_FUNNEL = ["officeholders found", "passes free checks", "website checked", "no website", "verified", "queued"]
+OH_FUNNEL = ["officeholders found", "passes free checks", "verified", "queued"]
 SENDABLE = {"new", "queued", "drafted", "approved", "in_instantly"}
 
 
@@ -126,13 +133,48 @@ def officeholder_funnel(rows: list[dict]) -> list[tuple]:
     for r in rows:
         if r["contact_type"] != "officeholder" or (r["term_end"] or "") <= today or (r["next_election"] or "9") <= today:
             continue
-        steps = [True, r["email_check"] == "pass", r["has_good_website"] is not None, r["has_good_website"] is False,
-                 r["verify_status"] in ("valid", "catch_all"), r["status"] in SENDABLE]
+        steps = [True, r["email_check"] == "pass", r["verify_status"] in ("valid", "catch_all"), r["status"] in SENDABLE]
         counts = by.setdefault(r["state"] or "?", [0] * len(OH_FUNNEL))
         for i in range(len(OH_FUNNEL)):
             counts[i] += all(steps[:i + 1])
     out = sorted(by.items(), key=lambda kv: -kv[1][0])
     return out + [("All", [sum(c[i] for _, c in out) for i in range(len(OH_FUNNEL))])]
+
+
+def tier_counts(queue: list[dict]) -> list[tuple]:
+    """[(state, [tier 1, tier 2, tier 3, needs a tier, total])] over the send queue, Washington last, then 'All'."""
+    by = {}
+    for r in queue:
+        c = by.setdefault(r["state"] or "?", [0, 0, 0, 0, 0])
+        c[r["office_tier"] - 1] += 1
+        c[3] += r["office_tier_id"] is None
+        c[4] += 1
+    out = sorted(by.items(), key=lambda kv: (kv[0] == "WA", -kv[1][4]))
+    return out + [("All", [sum(c[i] for _, c in out) for i in range(5)])]
+
+
+_balance = {"at": -1e9, "value": None}
+
+
+def mv_balance() -> int | None:
+    """MillionVerifier credits, asked at most every 10 minutes. None = no key or the API didn't answer."""
+    key = os.environ.get("MILLIONVERIFIER_API_KEY")
+    if key and time.monotonic() - _balance["at"] > 600:
+        try:
+            _balance["value"] = pipeline_verify.MillionVerifier(key).credits_left()
+        except Exception:
+            _balance["value"] = None
+        _balance["at"] = time.monotonic()
+    return _balance["value"]
+
+
+def credit_outlook(queue: list[dict]) -> dict:
+    """Balance, and credits the next 30 days of sending need: one per contact sent (daily_draft_limit a day)
+    that doesn't already have a check under 30 days old."""
+    fresh = (datetime.now(timezone.utc) - timedelta(days=pipeline_verify.STALE_DAYS)).isoformat()
+    ready = sum(1 for r in queue if r["verify_status"] in ("valid", "catch_all") and (r["verified_at"] or "") > fresh)
+    need = max(int(db.get_setting("daily_draft_limit") or 0) * 30 - ready, 0)
+    return {"balance": mv_balance(), "need": need, "ready": ready}
 
 
 @app.get("/contacts")
@@ -265,7 +307,41 @@ def review_angle(vid: int, action: str):
 
 @app.get("/settings")
 def settings_page(request: Request):
-    return render(request, "settings.html", hidden={"verify_used_today", "brave_searches", "instantly_stats_since", "kill_switch_reason"}, choices=CHOICES, long_text=LONG_TEXT, saved="saved" in request.query_params)
+    tiers = q("office_tiers").select("*").order("tier").order("id").execute().data
+    untiered = Counter((r["office"] or "", r["state"] or "") for r in
+                       db.all_rows(q("send_order").select("office, state").is_("office_tier_id", "null").order("id")))
+    return render(request, "settings.html", hidden={"verify_used_today", "brave_searches", "instantly_stats_since", "kill_switch_reason"},
+                  choices=CHOICES, long_text=LONG_TEXT, saved="saved" in request.query_params, tiers=tiers,
+                  untiered=untiered.most_common(100), untiered_total=sum(untiered.values()),
+                  tier_error=request.query_params.get("tier_error"))
+
+
+@app.post("/tiers")
+async def save_tiers(request: Request):
+    """The whole tier list at once. A blank pattern deletes that row. The database re-tiers every contact."""
+    data = await form(request)
+    rows, gone = [], []
+    for k in sorted({k.split(":", 1)[1] for k in data if ":" in k}):
+        pattern, tier, note = (data.get(f"{f}:{k}", "").strip() for f in ("pattern", "tier", "note"))
+        if not pattern:
+            if k.isdigit():
+                gone.append(int(k))
+            continue
+        if tier not in ("1", "2", "3"):
+            return back("/settings?tier_error=" + quote(f"Tier for '{pattern}' must be 1, 2 or 3"))
+        rows.append({**({"id": int(k)} if k.isdigit() else {}), "pattern": pattern, "tier": int(tier), "note": note or None})
+    try:
+        if gone:
+            q("office_tiers").delete().in_("id", gone).execute()
+        old = [r for r in rows if "id" in r]
+        if old:
+            q("office_tiers").upsert(old, on_conflict="id").execute()
+        new = [r for r in rows if "id" not in r]
+        if new:
+            q("office_tiers").insert(new).execute()
+    except Exception as e:  # e.g. a pattern that isn't a valid Postgres regular expression
+        return back("/settings?tier_error=" + quote(str(e)[:300]))
+    return back("/settings?saved")
 
 
 @app.post("/settings")

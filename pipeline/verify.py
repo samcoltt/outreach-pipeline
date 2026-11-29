@@ -2,9 +2,9 @@
 
     python -m pipeline verify
 
-Paid credits are spent only on current officeholders still serving and candidates in an upcoming
-election, whose email passed the free checks and who have no site of their own, and only close to sending
-(officeholders first, in send priority order): at most VERIFY_AHEAD_DAYS worth of
+Paid credits are spent only on contacts in the send_order view (officeholders still serving and
+candidates in an upcoming election, email passed the free checks, not on do_not_contact), from the top
+of the queue down, and only close to sending: at most VERIFY_AHEAD_DAYS worth of
 drafts are kept verified, and an address older than 30 days is re-checked only once its sequence is
 approved and about to be uploaded. test_run rows never reach the paid verifier. Paid checks also stop
 at max_verifications_per_day and never once the credit balance hits 0. Invalid addresses are never
@@ -99,10 +99,10 @@ def _used_today() -> int:
     return int(raw.split(":")[1]) if raw.startswith(date.today().isoformat() + ":") else 0
 
 
-def free_pass() -> tuple[int, int]:
-    """Run the free checks on every email not checked yet. Returns (passed, invalid). Costs nothing."""
-    todo = db.all_rows(db.client().table("contacts").select("id, email, status").not_.is_("email", "null")
-                       .is_("email_check", "null").eq("test_run", False).order("id"))
+def free_pass(ids: list[int] | None = None) -> tuple[int, int]:
+    """Run the free checks on every email not checked yet (or just these ids). Returns (passed, invalid). Costs nothing."""
+    q = db.client().table("contacts").select("id, email, status").not_.is_("email", "null").is_("email_check", "null")
+    todo = db.all_rows((q.in_("id", ids) if ids else q).eq("test_run", False).order("id"))
     passed = invalid = 0
     for c in todo:
         result = free_check(c["email"])
@@ -117,13 +117,8 @@ def free_pass() -> tuple[int, int]:
 
 
 def eligible():
-    """Officeholders still serving and candidates in an upcoming election: who paid verification may be spent on."""
-    today = date.today().isoformat()
-    return (db.client().table("contacts").select("id, email, status, verify_status, test_run")
-            .eq("test_run", False)
-            .or_(f"and(contact_type.eq.candidate,election_date.gte.{today}),"
-                 f"and(contact_type.eq.officeholder,term_end.gt.{today},or(next_election.is.null,next_election.gt.{today}))")
-            .eq("has_good_website", False).neq("verify_status", "invalid").not_.is_("email", "null"))
+    """Who paid verification may be spent on: the send queue (the database's send_order view decides who and in what order)."""
+    return db.client().table("send_order").select("id, email, status, verify_status, test_run, queue_rank")
 
 
 def save(contact: dict, verify_status: str):
@@ -138,11 +133,9 @@ def run(verifier: Verifier | None = None, ids: list[int] | None = None) -> str:
     verifier = verifier or (MillionVerifier(key) if key else None)
     cap = int(db.get_setting("max_verifications_per_day", "200") or 0)
     used = _used_today()
-    if not ids:
-        free_pass()
+    free_pass(ids)  # the send queue only holds emails that passed the free checks
     stale = (datetime.now(timezone.utc) - timedelta(days=STALE_DAYS)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    only = lambda q: ((q.in_("id", ids) if ids else q).order("contact_type", desc=True).order("next_election_year")
-                      .order("jurisdiction_votes").order("election_date").order("id"))  # officeholders first, then priority
+    only = lambda q: (q.in_("id", ids) if ids else q).order("queue_rank")  # top of the send queue first
     # About to be uploaded and the last check is old: check again (nothing else is ever paid for twice).
     again = db.all_rows(only(eligible().eq("status", "approved").or_(f"verified_at.is.null,verified_at.lt.{stale}")))
     ready = (eligible().in_("status", ["new", "drafted", "approved"]).in_("verify_status", ["valid", "catch_all"])

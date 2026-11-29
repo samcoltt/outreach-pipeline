@@ -6,9 +6,30 @@
   {% if settings.kill_switch_reason %}Tripped {{ settings.kill_switch_reason }}.{% endif %}
   To resume: fix the cause, resume the campaigns in Instantly, then set the kill switch to off in Settings.</div>{% endif %}
 {% if bounce_high %}<div class="alert">Bounce rate over the last 7 days is {{ rates.bounce }}, above the 2% limit.</div>{% endif %}
+{% if credits.balance is not none and credits.balance < low_credits %}<div class="alert">MillionVerifier balance is {{ credits.balance }} credits, under {{ low_credits }}. The next 30 days of sending need about {{ credits.need }}.</div>{% endif %}
 {% for job, r in last_runs.items() if r.ok == false %}
 <div class="alert">Last {{ job }} run failed ({{ r.started_at | ts }}): {{ r.summary }}</div>
 {% endfor %}
+
+<h2>Send queue by office tier <span class="muted">tier 1 sends first; Washington last (send_washington = {{ settings.send_washington }})</span></h2>
+<div class="panel">
+  <table>
+    <thead><tr><th>State</th><th>Tier 1</th><th>Tier 2</th><th>Tier 3</th><th>Needs a tier</th><th>Total</th></tr></thead>
+    <tbody>
+      {% for state, c in tiers %}
+      <tr><td>{{ state }}</td><td>{{ c[0] }}</td><td>{{ c[1] }}</td><td>{{ c[2] }}</td>
+          <td>{% if c[3] %}<a href="/settings#needs-tier">{{ c[3] }}</a>{% else %}0{% endif %}</td><td>{{ c[4] }}</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+
+<h2>Verification credits</h2>
+<div class="cards">
+  <div class="card panel"><div class="n {{ 'bad' if credits.balance is not none and credits.balance < low_credits }}">{{ credits.balance if credits.balance is not none else '?' }}</div><div class="l">MillionVerifier balance</div></div>
+  <div class="card panel"><div class="n {{ 'bad' if credits.balance is not none and credits.need > credits.balance }}">{{ credits.need }}</div><div class="l">needed for the next 30 days</div></div>
+  <div class="card panel"><div class="n">{{ credits.ready }}</div><div class="l">verified and ready (under 30 days old)</div></div>
+</div>
 
 <h2>Officeholder funnel <span class="muted">serving now, priority until May 2027</span></h2>
 <div class="panel">

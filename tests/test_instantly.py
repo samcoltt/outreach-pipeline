@@ -35,12 +35,13 @@ def fake(request: httpx.Request) -> httpx.Response:
 
 def main():
     instantly._http = httpx.Client(base_url=instantly.API, transport=httpx.MockTransport(fake))
-    keys = ["instantly_enabled", "instantly_campaign_main", "instantly_campaign_catchall", "instantly_stats_since", "kill_switch"]
+    keys = ["instantly_enabled", "instantly_campaign_main", "instantly_campaign_catchall", "instantly_stats_since", "kill_switch", "send_washington"]
     old = {k: db.get_setting(k) for k in keys}
     fresh, stale = datetime.now(timezone.utc).isoformat(), (datetime.now(timezone.utc) - timedelta(days=40)).isoformat()
-    people = [("inst-a@gmail.com", fresh), ("inst-b@blocked-domain.com", fresh), ("inst-c@gmail.com", stale)]
+    people = [("inst-a@gmail.com", fresh), ("inst-b@blocked-domain.com", fresh), ("inst-c@gmail.com", stale), ("inst-wa@gmail.com", fresh)]
     rows = db.insert("contacts", [{"full_name": f"Inst Test {i}", "first_name": "Inst", "contact_type": "candidate", "email": e,
-                                   "verify_status": "valid", "verified_at": v, "status": "approved", "jurisdiction": "Testville"}
+                                   "verify_status": "valid", "verified_at": v, "status": "approved", "jurisdiction": "Testville",
+                                   "state": "WA" if "-wa@" in e else "NC"}
                                   for i, (e, v) in enumerate(people)])
     ids = {r["email"]: r["id"] for r in rows}
     db.insert("emails", [{"contact_id": r["id"], "step": s, "subject": "hello" if s == 1 else "", "body": f"Hi Inst,\n\nstep {s}",
@@ -51,12 +52,12 @@ def main():
         print("Nothing is pushed while instantly_enabled is false.")
 
         for k, v in {"instantly_enabled": "true", "instantly_campaign_main": "camp-main", "instantly_campaign_catchall": "",
-                     "instantly_stats_since": "", "kill_switch": "off"}.items():
+                     "instantly_stats_since": "", "kill_switch": "off", "send_washington": "false"}.items():
             db.set_setting(k, v)
         print(instantly.push())
         status = {r["email"]: r["status"] for r in db.client().table("contacts").select("email, status").in_("id", list(ids.values())).execute().data}
         assert status == {"inst-a@gmail.com": "in_instantly", "inst-b@blocked-domain.com": "do_not_contact",
-                          "inst-c@gmail.com": "approved"}, status
+                          "inst-c@gmail.com": "approved", "inst-wa@gmail.com": "approved"}, status  # WA held
         lead = next(b for m, p, b in calls if p == "/leads")
         assert lead["campaign"] == "camp-main" and lead["custom_variables"]["body1"] == "Hi Inst,<br/><br/>step 1", lead
         assert ("PATCH", "/campaigns/camp-main", {"open_tracking": False, "link_tracking": False}) in calls

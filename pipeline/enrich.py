@@ -1,5 +1,8 @@
 """Website check: does each candidate already have their own campaign site? (Brave Search)
 
+OFF since 2026-11-29 (website_check_enabled = false): its matches were unreliable (namesakes'
+businesses, obituaries). The code is kept for later; nothing in the queue depends on it.
+
     python -m pipeline enrich --limit 30
 
 Searched, in this order, only when the email passed the free checks: current officeholders still serving
@@ -133,6 +136,8 @@ def queue(n: int) -> list[dict]:
 
 
 def run(limit: int = 30) -> str:
+    if db.get_setting("website_check_enabled", "false") != "true":
+        return "website check is off (Settings > website_check_enabled): nothing searched"
     key = os.environ.get("BRAVE_API_KEY")
     if not key:
         raise RuntimeError("Set BRAVE_API_KEY in .env (free plan at api-dashboard.search.brave.com)")

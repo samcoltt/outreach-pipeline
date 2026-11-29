@@ -2,7 +2,7 @@
 
     python -m pipeline records
 
-Order: scrape -> records -> free checks + website check (enrich) -> paid verify. For each approved public-record source,
+Order: scrape -> records -> free checks -> paid verify (top of the send queue only). For each approved public-record source,
 records are matched to contacts by name + jurisdiction + state, and an email is saved only if it is
 written in the record (email_source = the record's URL). Each record file is read once (record_reads).
 Reading handwritten records needs your Claude login, so on GitHub this step only updates statuses.

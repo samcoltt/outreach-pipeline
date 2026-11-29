@@ -112,14 +112,18 @@ def push() -> str:
     if not camp:
         raise RuntimeError("Set instantly_campaign_main (and instantly_campaign_catchall) on the Settings page")
     run_id = log_run("push")
-    n = {"pushed": 0, "blocked": 0, "stale": 0, "no_campaign": 0, "incomplete": 0, "duplicate": 0}
+    n = {"pushed": 0, "blocked": 0, "stale": 0, "no_campaign": 0, "incomplete": 0, "duplicate": 0, "held_wa": 0}
     try:
         names = {k: tracking_off(v) for k, v in camp.items()}
         bl_emails, bl_domains = blocked()
         stale = datetime.now(timezone.utc) - timedelta(days=STALE_DAYS)
         todo = db.all_rows(db.client().table("contacts").select("*").eq("status", "approved")
                            .in_("verify_status", ["valid", "catch_all"]).order("id"))
+        send_wa = s.get("send_washington") == "true"
         for c in todo:
+            if c["state"] == "WA" and not send_wa:
+                n["held_wa"] += 1  # Washington waits until Sam turns on send_washington (RCW 42.56.070)
+                continue
             email = c["email"].lower()
             if email in bl_emails or email.rsplit("@", 1)[1] in bl_domains:
                 db.upsert("do_not_contact", {"email": email, "reason": "on block list at push"}, on_conflict="email")
@@ -151,7 +155,7 @@ def push() -> str:
             n["pushed"] += 1
         summary = (f"{n['pushed']} pushed to {', '.join(names.values())}; {n['blocked']} blocked, {n['stale']} need "
                    f"re-verifying, {n['no_campaign']} catch_all with no campaign, {n['incomplete']} incomplete, "
-                   f"{n['duplicate']} already in Instantly")
+                   f"{n['duplicate']} already in Instantly, {n['held_wa']} Washington held (send_washington is off)")
         finish(run_id, True, summary)
         return summary
     except Exception as e:
