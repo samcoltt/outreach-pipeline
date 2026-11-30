@@ -5,7 +5,7 @@ JOBS = {
     "scrape": "Pull candidates and officials from public sources",
     "officeholders": "Load current officeholders: certified 2023-2025 winners with a list email (NC, WA, VA, LA)",
     "records": "Find emails in public records for candidates with no site (reads handwriting locally with Claude)",
-    "verify": "Check email addresses (MX + Reacher or MillionVerifier)",
+    "verify": "Check email addresses (MX + Reacher or MillionVerifier); obeys verify_enabled and verify_now",
     "enrich": "Website check (OFF unless website_check_enabled = true; kept for later)",
     "write": "Draft and humanize email sequences (runs locally)",
     "push": "Send approved sequences to Instantly",
@@ -53,7 +53,7 @@ def main():
         raise SystemExit(1 if failed else 0)
     elif args.job == "verify":
         from pipeline import verify
-        print(verify.run())
+        print(verify.worker())
     elif args.job == "enrich":
         from pipeline import enrich
         print(enrich.run(limit=args.limit))

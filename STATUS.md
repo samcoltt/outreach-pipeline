@@ -2,6 +2,21 @@
 
 Newest entry first. Updated at the end of every session.
 
+## 2026-11-30 (afternoon): verification moves to an always-on PC
+
+**Built or changed**
+- `python -m pipeline verify` now runs `verify.worker()`. It does nothing while `verify_enabled` is off, skips itself if another verify run started in the last 2 hours and hasn't finished, runs the free checks, then handles "Verify now" (`verify_now` = N: the top N unverified contacts in batches of 20, skipping the verify-ahead limit and the daily cap, counting down), then the normal run. Switching `verify_enabled` off stops a run before its next check. Migration 014.
+- Overview: a **Turn verification on/off** button, a **Verify now: N** box, and the last verify run.
+- `verify_worker.bat` (Task Scheduler, every 30 min) and `setup_verify_pc.ps1` (9 steps: port 25, tools, .env, packages, WSL dump cap, Reacher container, test, no sleep, scheduled task). The guide is `VERIFY_PC_SETUP.md`.
+- `daily_write.bat` no longer verifies. Only the always-on PC should.
+- Chrome off made Reacher fast: about 4 s per address (it was about 50 s).
+
+**Funnel**: 133 Reacher-verified today (53 overnight + 80 this morning). 420 more are queued through Verify now and running on the main PC until the other PC is set up.
+
+**Open problems**
+- The 500 batch crashed at 11:35 when the internet dropped (DNS failure). The cap was stuck at 1079 and run 172 at "running"; both fixed by hand.
+- The other PC isn't set up yet. It needs port 25 open (part 1 of the guide).
+
 ## 2026-11-30: Reacher verifier (free, self-hosted)
 
 **Built or changed**

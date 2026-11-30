@@ -29,7 +29,7 @@ WEBSITE = {"has site": ("eq", True), "no site": ("eq", False), "not checked": ("
 HAS_EMAIL = {"has email": ("not_is", "null"), "no email": ("is_", "null")}
 CHOICES = {"writer": ["claude", "ollama"], "auto_approve": ["false", "true"], "instantly_enabled": ["false", "true"], "kill_switch": ["off", "on"],
            "website_check_enabled": ["false", "true"], "send_washington": ["false", "true"],
-           "reacher_fallback_millionverifier": ["false", "true"]}
+           "reacher_fallback_millionverifier": ["false", "true"], "verify_enabled": ["false", "true"]}
 LOW_CREDITS = 200  # warn on Overview below this MillionVerifier balance (only when MillionVerifier is the verifier)
 LONG_TEXT = {"footer_address", "offer_text"}
 
@@ -177,7 +177,7 @@ def credit_outlook(queue: list[dict]) -> dict:
     need = max(int(db.get_setting("daily_draft_limit") or 0) * 30 - ready, 0)
     paid = pipeline_verify.provider() == "millionverifier"
     return {"balance": mv_balance(), "need": need, "ready": ready, "paid": paid,
-            "provider": "MillionVerifier" if paid else "Reacher (free, this PC)"}
+            "provider": "MillionVerifier" if paid else "Reacher (free)"}
 
 
 @app.get("/contacts")
@@ -252,6 +252,21 @@ def write_drafts():
         subprocess.Popen([sys.executable, "-m", "pipeline", "write"], cwd=HERE.parent, creationflags=flags,
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     return back("/drafts")
+
+
+@app.post("/verify/now")
+async def verify_now(request: Request):
+    # The always-on PC picks this up on its next run (every 30 min). 0 cancels.
+    n = (await form(request)).get("n", "").strip()
+    if n.isdigit():
+        db.set_setting("verify_now", int(n))
+    return back("/")
+
+
+@app.post("/verify/toggle")
+def verify_toggle():
+    db.set_setting("verify_enabled", "false" if pipeline_verify.enabled() else "true")
+    return back("/")
 
 
 @app.post("/drafts/approve-all")

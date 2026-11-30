@@ -200,10 +200,53 @@ def save(contact: dict, verify_status: str):
     db.update("contacts", fields, id=contact["id"])
 
 
-def run(verifier: Verifier | None = None, ids: list[int] | None = None, fallback: Verifier | None = None) -> str:
+def enabled() -> bool:
+    """The verify_enabled switch (Settings). Read before every check, so switching it off stops a run mid-way."""
+    return db.get_setting("verify_enabled", "true") == "true"
+
+
+STOPPED = ("circuit breaker", "isn't running", "stopped responding")  # run summaries that mean: don't go on
+CHUNK = 20  # "verify now" works in batches this size, so its remaining count stays current on the dashboard
+
+
+def worker() -> str:
+    """What `python -m pipeline verify` runs (every 30 min on the always-on PC, via verify_worker.bat).
+    1. Nothing if verify_enabled is off, or another verify run (on any computer) started in the last 2 hours
+       and hasn't finished.
+    2. "Verify now": if the verify_now setting is N > 0, check the top N unverified contacts of the send queue.
+       This skips the verify-ahead limit and the daily cap (you asked for N), and counts N down as it goes.
+    3. The normal run: keep VERIFY_AHEAD_DAYS of drafts verified, under the daily cap."""
+    if not enabled():
+        return "verify_enabled is off: nothing checked"
+    recent = (datetime.now(timezone.utc) - timedelta(hours=2)).isoformat()
+    if (db.client().table("runs").select("id").eq("job", "verify").is_("finished_at", "null")
+            .gte("started_at", recent).limit(1).execute().data):
+        return "another verify run is still going: skipped"
+    verifier, fallback = make_verifiers()
+    free_pass()  # new emails join the send queue only after passing the free checks
+    out, tried = [], set()
+    while enabled() and (want := int(db.get_setting("verify_now") or 0)) > 0:
+        rows = db.all_rows(eligible().eq("status", "new").is_("verified_at", "null").eq("test_run", False).order("queue_rank"))
+        ids = [r["id"] for r in rows if r["id"] not in tried][:min(CHUNK, want)]
+        if not ids:
+            db.set_setting("verify_now", 0)
+            out.append("verify now: nobody left to check")
+            break
+        tried.update(ids)
+        summary = run(verifier, ids, fallback, cap=_used_today() + 2 * len(ids))  # x2: fallback checks count too
+        db.set_setting("verify_now", max(int(db.get_setting("verify_now") or 0) - len(ids), 0))
+        out.append(f"verify now: {summary}")
+        if any(s in summary for s in STOPPED):
+            return "\n".join(out)
+    out.append(run(verifier, fallback=fallback))
+    return "\n".join(out)
+
+
+def run(verifier: Verifier | None = None, ids: list[int] | None = None, fallback: Verifier | None = None,
+        cap: int | None = None) -> str:
     if verifier is None:
         verifier, fallback = make_verifiers()
-    cap = int(db.get_setting("max_verifications_per_day", "200") or 0)
+    cap = int(db.get_setting("max_verifications_per_day", "200") or 0) if cap is None else cap
     used = _used_today()
     free_pass(ids)  # the send queue only holds emails that passed the free checks
     stale = (datetime.now(timezone.utc) - timedelta(days=STALE_DAYS)).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -222,7 +265,7 @@ def run(verifier: Verifier | None = None, ids: list[int] | None = None, fallback
     run_id = db.insert("runs", {"job": "verify", "summary": "running"})[0]["id"]
     n = {"invalid": 0, "paid": 0, "waiting": 0, "retry": 0, "fallback": 0}
     out_of_credits = False
-    streak, tripped = 0, False  # unknown or unanswered results in a row
+    streak, tripped, off = 0, False, False  # unknown or unanswered results in a row; verify_enabled switched off
     name = verifier.NAME if verifier else "MillionVerifier"
     try:
         for c in todo:
@@ -234,7 +277,9 @@ def run(verifier: Verifier | None = None, ids: list[int] | None = None, fallback
                 n["invalid"] += 1
             elif result == "retry":
                 n["retry"] += 1
-            elif not tripped and verifier and used < cap and not out_of_credits and verifier.credits_left() > 0:
+            elif tripped or (off := off or not enabled()):
+                n["waiting"] += 1
+            elif verifier and used < cap and not out_of_credits and verifier.credits_left() > 0:
                 status = verifier.check(c["email"])
                 used += 1
                 n["paid"] += 1
@@ -253,11 +298,12 @@ def run(verifier: Verifier | None = None, ids: list[int] | None = None, fallback
                 else:
                     n["retry"] += 1
             else:
-                out_of_credits = out_of_credits or bool(verifier and not tripped and used < cap)
+                out_of_credits = out_of_credits or bool(verifier and used < cap)
                 n["waiting"] += 1
         why = ("no MILLIONVERIFIER_API_KEY" if not verifier
                else f"circuit breaker: {BREAKER} unknown or unanswered checks in a row, so remote servers may be "
                     "pushing back on this IP" if tripped
+               else "verify_enabled was switched off" if off
                else f"{name} credits used up" if out_of_credits else f"daily cap of {cap} reached")
         summary = ((f"Stopped by the {why}. " if tripped else "")
                    + f"{len(todo)} to check: {n['invalid']} invalid, {n['paid']} {name} checks"

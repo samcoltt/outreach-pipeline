@@ -25,6 +25,18 @@
 </div>
 
 <h2>Verification <span class="muted">verifier: {{ credits.provider }}{% if not credits.paid %}, MillionVerifier fallback for unknowns {{ 'on' if settings.reacher_fallback_millionverifier == 'true' else 'off' }}{% endif %}</span></h2>
+<div class="toolbar">
+  <form method="post" action="/verify/toggle" style="display:inline">
+    {% if settings.verify_enabled == 'false' %}<button class="primary">Turn verification on</button><span class="muted"> Verification is off.</span>
+    {% else %}<button class="danger">Turn verification off</button><span class="muted"> Verification is on (the always-on PC checks every 30 min).</span>{% endif %}
+  </form>
+  <form method="post" action="/verify/now" style="display:inline">
+    <input name="n" type="number" min="0" step="1" value="100" style="width:80px" aria-label="How many to verify">
+    <button>Verify now</button>
+  </form>
+  {% if settings.verify_now and settings.verify_now != '0' %}<span class="muted">{{ settings.verify_now }} waiting to be checked. Set 0 to cancel.</span>{% endif %}
+  {% set r = last_runs.get('verify') %}{% if r %}<span class="muted">Last verify: {{ r.started_at | ts }}, {{ r.summary[:140] }}</span>{% endif %}
+</div>
 <div class="cards">
   <div class="card panel"><div class="n">{{ credits.provider }}</div><div class="l">active verifier</div></div>
   <div class="card panel"><div class="n {{ 'bad' if credits.paid and credits.balance is not none and credits.balance < low_credits }}">{{ credits.balance if credits.balance is not none else '?' }}</div><div class="l">MillionVerifier balance</div></div>

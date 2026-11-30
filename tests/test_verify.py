@@ -179,6 +179,43 @@ def main():
             assert len(v.calls) == verify.BREAKER and "circuit breaker" in out, (v.calls, out)
             assert db.client().table("runs").select("ok").eq("job", "verify").order("id", desc=True).limit(1).execute().data[0]["ok"] is False
             print(f"Circuit breaker stops the run after {verify.BREAKER} unknowns in a row.")
+
+            # The worker and its switches, pointed at test rows only (so no real contact is touched).
+            mine = db.insert("contacts", [{"full_name": f"Worker Test {i}", "contact_type": "candidate",
+                                           "email": f"worker-test-{i}@gmail.com", "election_date": "2099-04-06"}
+                                          for i in range(5)])
+            rows += mine
+            wids = [r["id"] for r in mine]
+            real_eligible, real_make = verify.eligible, verify.make_verifiers
+            fake = FakeVerifier({f"worker-test-{i}@gmail.com": "valid" for i in range(5)})
+            verify.eligible = lambda: real_eligible().in_("id", wids)
+            verify.make_verifiers = lambda: (fake, None)
+            old_on, old_now = db.get_setting("verify_enabled"), db.get_setting("verify_now")
+            try:
+                db.set_setting("max_verifications_per_day", "0")  # "verify now" skips the daily cap
+                db.set_setting("verify_enabled", "false")
+                db.set_setting("verify_now", "3")
+                assert "off" in verify.worker() and not fake.calls, "switched off: nothing checked"
+                db.set_setting("verify_enabled", "true")
+                out = verify.worker()
+                assert len(fake.calls) == 3 and db.get_setting("verify_now") == "0", (fake.calls, out)
+                print("Verify now checks N from the top of the queue, skips the daily cap, and counts down to 0.")
+
+                calls = []
+                class SwitchOff(verify.Verifier):  # switch verification off after the first check
+                    def check(self, email):
+                        calls.append(email)
+                        db.set_setting("verify_enabled", "false")
+                        return "valid"
+                db.set_setting("max_verifications_per_day", "200")
+                left = wids[3:]
+                out = verify.run(verifier=SwitchOff(), ids=left)
+                assert len(calls) == 1 and "switched off" in out, (calls, out)
+                print("Switching verification off stops a run mid-way.")
+            finally:
+                verify.eligible, verify.make_verifiers = real_eligible, real_make
+                db.set_setting("verify_enabled", old_on or "true")
+                db.set_setting("verify_now", old_now or "0")
         finally:
             verify.sleep = real_sleep
     finally:

@@ -31,7 +31,7 @@ Sam is a solo founder who builds with Claude Code. Explain choices in plain lang
 | Humanizing | The humanizer skill (installed in Claude Code), applied to every draft |
 | Sending | Instantly API v2. The Growth plan has the API but **no webhooks**, so stats are pulled on a schedule |
 | Dashboard | A local app: FastAPI + Jinja2 + HTMX, opened in its own desktop window with pywebview. No React, no Node |
-| Scheduling | GitHub Actions cron for scrape, records, push and stats. Verify and the writer run locally (`daily_write.bat`): Reacher lives on Sam's PC, and the writer needs his Claude login |
+| Scheduling | GitHub Actions cron for scrape, records, push and stats. Verify runs only on the always-on verification PC (Reacher in Docker; `verify_worker.bat` every 30 min via Task Scheduler; setup in `VERIFY_PC_SETUP.md`), switched on and off from the dashboard (`verify_enabled`, `verify_now`). The writer runs on Sam's main PC (`daily_write.bat`), because it needs his Claude login |
 
 ## Folder layout
 
