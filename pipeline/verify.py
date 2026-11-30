@@ -1,18 +1,23 @@
-"""Email verification: free checks first (format, MX lookup), then a paid Verifier (MillionVerifier).
+"""Email verification: free checks first (format, MX lookup), then a Verifier: Reacher (self-hosted on this PC,
+free, the default) or MillionVerifier (paid). Pick with VERIFIER=reacher | millionverifier in .env.
 
     python -m pipeline verify
 
-Paid credits are spent only on contacts in the send_order view (officeholders still serving and
+Checks are spent only on contacts in the send_order view (officeholders still serving and
 candidates in an upcoming election, email passed the free checks, not on do_not_contact), from the top
 of the queue down, and only close to sending: at most VERIFY_AHEAD_DAYS worth of
 drafts are kept verified, and an address older than 30 days is re-checked only once its sequence is
-approved and about to be uploaded. test_run rows never reach the paid verifier. Paid checks also stop
+approved and about to be uploaded. test_run rows never reach the verifier. Checks also stop
 at max_verifications_per_day and never once the credit balance hits 0. Invalid addresses are never
 re-checked, and the database refuses to queue them. contacts.email is unique.
+
+Reacher: one check at a time, REACHER_DELAY_SECONDS apart. The run stops if Reacher doesn't answer before its
+first check, and the circuit breaker stops it after BREAKER unknown/unanswered checks in a row.
 """
 import os
 import re
 from datetime import date, datetime, timedelta, timezone
+from time import sleep
 
 import dns.exception
 import dns.resolver
@@ -25,10 +30,16 @@ FORMAT = re.compile(r"^[a-z0-9._%+'&=-]+@[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}$")
 STALE_DAYS = 30
 VERIFY_AHEAD_DAYS = 3  # keep this many days of drafts (x daily_draft_limit) verified and waiting
 PRE_SEND = {"queued", "drafted", "approved"}  # an invalid address gets pulled back out of these
+BREAKER = 5  # this many unknown/unanswered checks in a row stops the run (servers likely pushing back on our IP)
+
+
+class Stop(Exception):
+    """The verifier can't work right now (Reacher isn't running). The run stops before marking anything."""
 
 
 class Verifier:
     """Provider interface. To switch providers, write another class with the same check()."""
+    NAME = "verifier"
 
     def check(self, email: str) -> str | None:
         """Return valid | invalid | catch_all | unknown, or None to retry on a later run."""
@@ -40,6 +51,7 @@ class Verifier:
 
 
 class MillionVerifier(Verifier):
+    NAME = "MillionVerifier"
     URL = "https://api.millionverifier.com/api/v3/"  # docs: developer.millionverifier.com
     RESULTS = {"ok": "valid", "catch_all": "catch_all", "unknown": "unknown", "disposable": "invalid", "invalid": "invalid"}
 
@@ -68,6 +80,58 @@ class MillionVerifier(Verifier):
         else:
             self.left -= 1
         return self.RESULTS.get(data.get("result"))  # "error" or an unexpected value: retry later
+
+
+class ReacherVerifier(Verifier):
+    """Self-hosted check-if-email-exists, in Docker on this PC. Free: credits_left() is the base class's huge number.
+    Checks run one at a time, `delay` seconds apart."""
+    NAME = "Reacher"
+
+    def __init__(self, url: str = "http://127.0.0.1:8080", delay: float = 3, client: httpx.Client | None = None):
+        self.url, self.delay, self.http = url.rstrip("/"), delay, client or httpx.Client()
+        self.checked = 0
+
+    def check(self, email: str) -> str | None:
+        if not self.checked:  # one quick request before the first check: is Reacher up at all?
+            try:
+                self.http.get(self.url + "/version", timeout=5).raise_for_status()
+            except httpx.HTTPError:
+                raise Stop(f"Reacher isn't running at {self.url}. Start Docker Desktop (and the Reacher container). "
+                           "Nothing was checked.")
+        else:
+            sleep(self.delay)
+        self.checked += 1
+        try:
+            r = self.http.post(self.url + "/v0/check_email", json={"to_email": email}, timeout=120)
+            r.raise_for_status()
+            return self.result(r.json())
+        except (httpx.HTTPError, ValueError, KeyError, AttributeError, TypeError):
+            return None  # timeout, server error or malformed answer: retry on a later run
+
+    @staticmethod
+    def result(data: dict) -> str | None:
+        reach, smtp, misc = data["is_reachable"], data.get("smtp") or {}, data.get("misc") or {}
+        if reach == "risky":
+            if smtp.get("is_catch_all"):
+                return "catch_all"
+            return "invalid" if misc.get("is_disposable") or smtp.get("is_disabled") else "unknown"  # full inbox etc.
+        return {"safe": "valid", "invalid": "invalid", "unknown": "unknown"}.get(reach)  # anything else: retry later
+
+
+def provider() -> str:
+    return (os.environ.get("VERIFIER") or "reacher").strip().lower()
+
+
+def make_verifiers() -> tuple[Verifier | None, Verifier | None]:
+    """(verifier, fallback) from .env and settings. The fallback asks MillionVerifier about Reacher's "unknown"
+    answers only, when the reacher_fallback_millionverifier setting is true and a key is set."""
+    key = os.environ.get("MILLIONVERIFIER_API_KEY")
+    if provider() == "millionverifier":
+        return (MillionVerifier(key) if key else None), None
+    reacher = ReacherVerifier(os.environ.get("REACHER_URL") or "http://127.0.0.1:8080",
+                              float(os.environ.get("REACHER_DELAY_SECONDS") or 3))
+    on = bool(key) and db.get_setting("reacher_fallback_millionverifier") == "true"
+    return reacher, (MillionVerifier(key) if on else None)
 
 
 _mx: dict[str, bool | None] = {}
@@ -128,9 +192,9 @@ def save(contact: dict, verify_status: str):
     db.update("contacts", fields, id=contact["id"])
 
 
-def run(verifier: Verifier | None = None, ids: list[int] | None = None) -> str:
-    key = os.environ.get("MILLIONVERIFIER_API_KEY")
-    verifier = verifier or (MillionVerifier(key) if key else None)
+def run(verifier: Verifier | None = None, ids: list[int] | None = None, fallback: Verifier | None = None) -> str:
+    if verifier is None:
+        verifier, fallback = make_verifiers()
     cap = int(db.get_setting("max_verifications_per_day", "200") or 0)
     used = _used_today()
     free_pass(ids)  # the send queue only holds emails that passed the free checks
@@ -146,8 +210,10 @@ def run(verifier: Verifier | None = None, ids: list[int] | None = None) -> str:
     held = len(first) - len(first[:room])
 
     run_id = db.insert("runs", {"job": "verify", "summary": "running"})[0]["id"]
-    n = {"invalid": 0, "paid": 0, "waiting": 0, "retry": 0}
+    n = {"invalid": 0, "paid": 0, "waiting": 0, "retry": 0, "fallback": 0}
     out_of_credits = False
+    streak, tripped = 0, False  # unknown or unanswered results in a row
+    name = verifier.NAME if verifier else "MillionVerifier"
     try:
         for c in todo:
             if c["test_run"]:
@@ -158,25 +224,39 @@ def run(verifier: Verifier | None = None, ids: list[int] | None = None) -> str:
                 n["invalid"] += 1
             elif result == "retry":
                 n["retry"] += 1
-            elif verifier and used < cap and not out_of_credits and verifier.credits_left() > 0:
+            elif not tripped and verifier and used < cap and not out_of_credits and verifier.credits_left() > 0:
                 status = verifier.check(c["email"])
                 used += 1
                 n["paid"] += 1
+                streak = streak + 1 if status in (None, "unknown") else 0
+                tripped = streak >= BREAKER
+                if status == "unknown" and fallback and used < cap and fallback.credits_left() > 0:
+                    status = fallback.check(c["email"]) or "unknown"
+                    used += 1
+                    n["fallback"] += 1
                 if status:
                     save(c, status)
                     n["invalid"] += status == "invalid"
                 else:
                     n["retry"] += 1
             else:
-                out_of_credits = out_of_credits or bool(verifier and used < cap)
+                out_of_credits = out_of_credits or bool(verifier and not tripped and used < cap)
                 n["waiting"] += 1
-        why = ("no MILLIONVERIFIER_API_KEY" if not verifier else "MillionVerifier credits used up" if out_of_credits
-               else f"daily cap of {cap} reached")
-        summary = (f"{len(todo)} to check: {n['invalid']} invalid, {n['paid']} paid checks, {n['retry']} retry later"
+        why = ("no MILLIONVERIFIER_API_KEY" if not verifier
+               else f"circuit breaker: {BREAKER} unknown or unanswered checks in a row, so remote servers may be "
+                    "pushing back on this IP" if tripped
+               else f"{name} credits used up" if out_of_credits else f"daily cap of {cap} reached")
+        summary = ((f"Stopped by the {why}. " if tripped else "")
+                   + f"{len(todo)} to check: {n['invalid']} invalid, {n['paid']} {name} checks"
+                   + (f" ({n['fallback']} unknowns re-asked of MillionVerifier)" if n["fallback"] else "")
+                   + f", {n['retry']} retry later"
                    + (f", {n['waiting']} passed free checks and wait ({why})" if n["waiting"] else "")
                    + (f", {held} held until closer to sending" if held else ""))
-        db.update("runs", {"finished_at": now(), "ok": True, "summary": summary}, id=run_id)
+        db.update("runs", {"finished_at": now(), "ok": not tripped, "summary": summary}, id=run_id)
         return summary
+    except Stop as e:  # raised before Reacher's first check, so nothing was marked
+        db.update("runs", {"finished_at": now(), "ok": False, "summary": str(e)}, id=run_id)
+        return str(e)
     except Exception as e:
         db.update("runs", {"finished_at": now(), "ok": False, "summary": repr(e)[:500]}, id=run_id)
         raise

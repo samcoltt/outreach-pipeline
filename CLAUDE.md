@@ -26,12 +26,12 @@ Sam is a solo founder who builds with Claude Code. Explain choices in plain lang
 | Language | Python 3.11+, one repo, venv + requirements.txt |
 | Database | Supabase (Postgres) via supabase-py. The service-role key lives only in `.env` and GitHub secrets |
 | Scraping | httpx + BeautifulSoup; pdfplumber for PDFs; pandas/openpyxl for spreadsheets |
-| Email check | dnspython for the MX lookup, then the MillionVerifier API behind a swappable `Verifier` interface |
+| Email check | dnspython for the MX lookup, then a swappable `Verifier`: self-hosted Reacher (Docker on Sam's PC, free, the default) or the MillionVerifier API (`VERIFIER=reacher \| millionverifier`). Reacher checks run one at a time, `REACHER_DELAY_SECONDS` apart, and a circuit breaker stops the run after 5 unknown/unanswered checks in a row. Optional MillionVerifier fallback for Reacher's "unknown" answers (`reacher_fallback_millionverifier`, off by default) |
 | AI writing | Claude Code headless (`claude -p`) on Sam's Pro plan, run locally. No automatic fallback: on a usage limit the run stops (Ollama only if Sam picks it by hand), behind a swappable `Writer` interface |
 | Humanizing | The humanizer skill (installed in Claude Code), applied to every draft |
 | Sending | Instantly API v2. The Growth plan has the API but **no webhooks**, so stats are pulled on a schedule |
 | Dashboard | A local app: FastAPI + Jinja2 + HTMX, opened in its own desktop window with pywebview. No React, no Node |
-| Scheduling | GitHub Actions cron for scrape, verify, push and stats. The writer runs locally, because it needs Sam's Claude login |
+| Scheduling | GitHub Actions cron for scrape, records, push and stats. Verify and the writer run locally (`daily_write.bat`): Reacher lives on Sam's PC, and the writer needs his Claude login |
 
 ## Folder layout
 

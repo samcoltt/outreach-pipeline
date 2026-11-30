@@ -28,8 +28,9 @@ TYPES = ["candidate", "officeholder"]
 WEBSITE = {"has site": ("eq", True), "no site": ("eq", False), "not checked": ("is_", "null")}
 HAS_EMAIL = {"has email": ("not_is", "null"), "no email": ("is_", "null")}
 CHOICES = {"writer": ["claude", "ollama"], "auto_approve": ["false", "true"], "instantly_enabled": ["false", "true"], "kill_switch": ["off", "on"],
-           "website_check_enabled": ["false", "true"], "send_washington": ["false", "true"]}
-LOW_CREDITS = 200  # warn on Overview below this MillionVerifier balance
+           "website_check_enabled": ["false", "true"], "send_washington": ["false", "true"],
+           "reacher_fallback_millionverifier": ["false", "true"]}
+LOW_CREDITS = 200  # warn on Overview below this MillionVerifier balance (only when MillionVerifier is the verifier)
 LONG_TEXT = {"footer_address", "offer_text"}
 
 
@@ -174,7 +175,9 @@ def credit_outlook(queue: list[dict]) -> dict:
     fresh = (datetime.now(timezone.utc) - timedelta(days=pipeline_verify.STALE_DAYS)).isoformat()
     ready = sum(1 for r in queue if r["verify_status"] in ("valid", "catch_all") and (r["verified_at"] or "") > fresh)
     need = max(int(db.get_setting("daily_draft_limit") or 0) * 30 - ready, 0)
-    return {"balance": mv_balance(), "need": need, "ready": ready}
+    paid = pipeline_verify.provider() == "millionverifier"
+    return {"balance": mv_balance(), "need": need, "ready": ready, "paid": paid,
+            "provider": "MillionVerifier" if paid else "Reacher (free, this PC)"}
 
 
 @app.get("/contacts")

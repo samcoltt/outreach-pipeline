@@ -1,15 +1,80 @@
-"""Verification checks against your real Supabase (uses a fake paid verifier, so no credits are spent).
-Run: python -m tests.test_verify"""
+"""Verification checks against your real Supabase (fake verifiers and a mocked Reacher, so nothing real is checked
+and no credits are spent). Run: python -m tests.test_verify"""
+import json
+
+import httpx
+
 from pipeline import db, verify
 
 
 class FakeVerifier(verify.Verifier):
-    def __init__(self):
+    def __init__(self, answers=None):
         self.calls = []
+        self.answers = answers or {"good@gmail.com": "valid", "catchall@gmail.com": "catch_all"}
 
     def check(self, email):
         self.calls.append(email)
-        return {"good@gmail.com": "valid", "catchall@gmail.com": "catch_all"}.get(email)
+        return self.answers.get(email)
+
+
+def reacher(answer, up=True):
+    """A ReacherVerifier talking to a mocked server. answer(email) -> response JSON (or an Exception to raise)."""
+    calls = []
+
+    def handler(request):
+        if request.url.path == "/version":
+            if not up:
+                raise httpx.ConnectError("refused")
+            return httpx.Response(200, json={"version": "test"})
+        email = json.loads(request.content)["to_email"]
+        calls.append(email)
+        got = answer(email)
+        if isinstance(got, Exception):
+            raise got
+        return httpx.Response(200, json=got) if isinstance(got, dict) else httpx.Response(200, text=got)
+
+    v = verify.ReacherVerifier("http://reacher.test", delay=3, client=httpx.Client(transport=httpx.MockTransport(handler)))
+    v.calls = calls
+    return v
+
+
+def reply(reach, smtp=None, misc=None):
+    return {"is_reachable": reach, "smtp": smtp or {}, "misc": misc or {}, "mx": {}, "syntax": {}}
+
+
+def reacher_unit_checks():
+    cases = [
+        (reply("safe"), "valid"),
+        (reply("invalid"), "invalid"),
+        (reply("risky", smtp={"is_catch_all": True}), "catch_all"),
+        (reply("risky", misc={"is_disposable": True}), "invalid"),
+        (reply("risky", smtp={"is_disabled": True}), "invalid"),
+        (reply("risky", smtp={"has_full_inbox": True}), "unknown"),
+        (reply("unknown"), "unknown"),
+        ({"no": "is_reachable"}, None),
+        ("not json", None),
+        (httpx.ReadTimeout("slow"), None),
+    ]
+    slept = []
+    verify.sleep, real_sleep = slept.append, verify.sleep
+    try:
+        for i, (answer, want) in enumerate(cases):
+            got = reacher(lambda e: answer).check(f"case{i}@gmail.com")
+            assert got == want, (i, answer, got, want)
+        def http_500(request):
+            return httpx.Response(500) if request.url.path != "/version" else httpx.Response(200, json={})
+        v = verify.ReacherVerifier("http://reacher.test", client=httpx.Client(transport=httpx.MockTransport(http_500)))
+        assert v.check("x@gmail.com") is None, "HTTP error -> retry later"
+        print("Reacher answers map to valid / invalid / catch_all / unknown / retry later.")
+
+        slept.clear()
+        v = reacher(lambda e: reply("safe"))
+        for e in ("a@gmail.com", "b@gmail.com", "c@gmail.com"):
+            v.check(e)
+        assert slept == [3, 3], slept  # between checks, not before the first
+        print("Reacher waits REACHER_DELAY_SECONDS between checks.")
+    finally:
+        verify.sleep = real_sleep
 
 
 def main():
@@ -21,6 +86,7 @@ def main():
     assert verify.free_check("rep.o'connor@gmail.com") == "pass", "apostrophes are legal in addresses"
     assert verify.MillionVerifier.RESULTS["disposable"] == "invalid"
     print("Free checks work.")
+    reacher_unit_checks()
 
     emails = ["good@gmail.com", "catchall@gmail.com", "x@no-mail-here.invalid"]
     rows = db.insert("contacts", [{"full_name": f"Verify Test {i}", "contact_type": "candidate", "email": e,
@@ -65,6 +131,41 @@ def main():
         fake = FakeVerifier()
         assert "daily cap" in verify.run(verifier=fake, ids=ids) and not fake.calls, "cap must stop paid checks"
         print("Daily cap stops paid checks.")
+
+        db.set_setting("max_verifications_per_day", "200")
+        verify.sleep, real_sleep = (lambda s: None), verify.sleep
+        try:
+            more = db.insert("contacts", [{"full_name": f"Reacher Test {i}", "contact_type": "candidate",
+                                           "email": f"reacher-test-{i}@gmail.com", "election_date": "2099-04-06"}
+                                          for i in range(8)])
+            rows += more
+            fresh = [r["id"] for r in more]
+
+            down = reacher(lambda e: reply("safe"), up=False)
+            out = verify.run(verifier=down, ids=fresh[:2])
+            assert "isn't running" in out and not down.calls, out
+            assert {r["verify_status"] for r in db.client().table("contacts").select("verify_status")
+                    .in_("id", fresh[:2]).execute().data} == {"unverified"}, "nothing is marked when Reacher is down"
+            assert db.client().table("runs").select("ok").eq("job", "verify").order("id", desc=True).limit(1).execute().data[0]["ok"] is False
+            print("Reacher not running: the run stops and marks nothing.")
+
+            mv = FakeVerifier({"reacher-test-0@gmail.com": "valid"})
+            v = reacher(lambda e: reply("unknown") if e.endswith("-0@gmail.com") else reply("safe"))
+            out = verify.run(verifier=v, ids=fresh[:2], fallback=mv)
+            assert mv.calls == ["reacher-test-0@gmail.com"], "only Reacher's unknowns go to MillionVerifier"
+            got = {r["email"]: r["verify_status"] for r in db.client().table("contacts").select("email, verify_status")
+                   .in_("id", fresh[:2]).execute().data}
+            assert got == {"reacher-test-0@gmail.com": "valid", "reacher-test-1@gmail.com": "valid"}, got
+            assert "1 unknowns re-asked" in out, out
+            print("Reacher unknown -> MillionVerifier fallback works.")
+
+            v = reacher(lambda e: reply("unknown"))
+            out = verify.run(verifier=v, ids=fresh[2:])
+            assert len(v.calls) == verify.BREAKER and "circuit breaker" in out, (v.calls, out)
+            assert db.client().table("runs").select("ok").eq("job", "verify").order("id", desc=True).limit(1).execute().data[0]["ok"] is False
+            print(f"Circuit breaker stops the run after {verify.BREAKER} unknowns in a row.")
+        finally:
+            verify.sleep = real_sleep
     finally:
         for r in rows:
             db.delete("contacts", id=r["id"])

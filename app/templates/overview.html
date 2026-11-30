@@ -6,7 +6,7 @@
   {% if settings.kill_switch_reason %}Tripped {{ settings.kill_switch_reason }}.{% endif %}
   To resume: fix the cause, resume the campaigns in Instantly, then set the kill switch to off in Settings.</div>{% endif %}
 {% if bounce_high %}<div class="alert">Bounce rate over the last 7 days is {{ rates.bounce }}, above the 2% limit.</div>{% endif %}
-{% if credits.balance is not none and credits.balance < low_credits %}<div class="alert">MillionVerifier balance is {{ credits.balance }} credits, under {{ low_credits }}. The next 30 days of sending need about {{ credits.need }}.</div>{% endif %}
+{% if credits.paid and credits.balance is not none and credits.balance < low_credits %}<div class="alert">MillionVerifier balance is {{ credits.balance }} credits, under {{ low_credits }}. The next 30 days of sending need about {{ credits.need }}.</div>{% endif %}
 {% for job, r in last_runs.items() if r.ok == false %}
 <div class="alert">Last {{ job }} run failed ({{ r.started_at | ts }}): {{ r.summary }}</div>
 {% endfor %}
@@ -24,10 +24,11 @@
   </table>
 </div>
 
-<h2>Verification credits</h2>
+<h2>Verification <span class="muted">verifier: {{ credits.provider }}{% if not credits.paid %}, MillionVerifier fallback for unknowns {{ 'on' if settings.reacher_fallback_millionverifier == 'true' else 'off' }}{% endif %}</span></h2>
 <div class="cards">
-  <div class="card panel"><div class="n {{ 'bad' if credits.balance is not none and credits.balance < low_credits }}">{{ credits.balance if credits.balance is not none else '?' }}</div><div class="l">MillionVerifier balance</div></div>
-  <div class="card panel"><div class="n {{ 'bad' if credits.balance is not none and credits.need > credits.balance }}">{{ credits.need }}</div><div class="l">needed for the next 30 days</div></div>
+  <div class="card panel"><div class="n">{{ credits.provider }}</div><div class="l">active verifier</div></div>
+  <div class="card panel"><div class="n {{ 'bad' if credits.paid and credits.balance is not none and credits.balance < low_credits }}">{{ credits.balance if credits.balance is not none else '?' }}</div><div class="l">MillionVerifier balance</div></div>
+  <div class="card panel"><div class="n {{ 'bad' if credits.paid and credits.balance is not none and credits.need > credits.balance }}">{{ credits.need }}</div><div class="l">{{ 'credits needed' if credits.paid else 'checks needed' }} for the next 30 days</div></div>
   <div class="card panel"><div class="n">{{ credits.ready }}</div><div class="l">verified and ready (under 30 days old)</div></div>
 </div>
 

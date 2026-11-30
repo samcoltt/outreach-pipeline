@@ -2,6 +2,25 @@
 
 Newest entry first. Updated at the end of every session.
 
+## 2026-11-30: Reacher verifier (free, self-hosted)
+
+**Built or changed**
+- `ReacherVerifier` in `pipeline/verify.py`, now the default (`VERIFIER=reacher`; `millionverifier` switches back). Talks to Reacher in Docker at `REACHER_URL` (default 127.0.0.1:8080). safe = valid, invalid = invalid, risky + catch-all = catch_all, risky + disposable/disabled = invalid, other risky and unknown = unknown, errors/timeouts = retry later.
+- Safety: checks before the first one that Reacher answers (otherwise the run stops, marks nothing, and says "Start Docker Desktop"). One check at a time, 3 s apart. Circuit breaker: 5 unknown/unanswered in a row stops the run and shows as a failed run on Overview. Daily cap, test_run and never-recheck-invalid rules are unchanged.
+- Optional MillionVerifier fallback for Reacher's "unknown" only: setting `reacher_fallback_millionverifier` (migration 013, off). It counts against the same daily cap and credit guard.
+- Overview shows the active verifier; the low-credit warning shows only when MillionVerifier is the verifier.
+- Verify moved off the GitHub daily run (Reacher can't be reached from GitHub). It still runs every morning from `daily_write.bat`.
+- Live check: xq7zz81test@gmail.com = invalid, a DB-valid Gmail = valid. Sam's own Gmail still to run.
+
+**Funnel**: unchanged from 2026-11-29 (no verifications run; `max_verifications_per_day` still 0).
+
+**Open problems**
+- Docker Desktop and the Reacher container must be running at 8:00 am for `daily_write.bat`. Set Docker to start at login and the container to `--restart unless-stopped`.
+- Outlook/Hotmail/Yahoo often answer "unknown" from a residential IP. Watch the breaker; turn on the fallback if they pile up.
+
+**Decisions**
+- Reacher is the default verifier. Verification runs locally only.
+
 ## 2026-11-29 (evening): website check off, office tiers, Washington held
 
 **Built or changed**

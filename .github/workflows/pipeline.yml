@@ -6,7 +6,7 @@ name: pipeline
 
 on:
   schedule:
-    - cron: "0 11 * * *"     # daily: scrape -> website check -> verify   5:00 am CT
+    - cron: "0 11 * * *"     # daily: scrape -> records                 5:00 am CT (verify runs on the PC: Reacher)
     - cron: "30 13 * * 1-5"  # push       weekdays     7:30 am CT
     - cron: "0 14 * * *"     # stats      twice daily  8:00 am CT
     - cron: "0 23 * * *"     # stats                   5:00 pm CT
@@ -66,7 +66,7 @@ jobs:
           if [ "$JOB" != daily ]; then python -m pipeline "$JOB" | tee -a "$GITHUB_STEP_SUMMARY"; exit; fi
           # In order. A failed step is reported but the later ones still run; the run fails at the end.
           failed=0
-          for step in "scrape" "records" "verify"; do  # website check (enrich) is off
+          for step in "scrape" "records"; do  # website check (enrich) is off; verify runs in daily_write.bat (Reacher is on the PC)
             echo "#### $step" >> "$GITHUB_STEP_SUMMARY"
             python -m pipeline $step | tee -a "$GITHUB_STEP_SUMMARY" || failed=1
           done
