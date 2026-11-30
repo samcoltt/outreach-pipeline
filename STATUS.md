@@ -12,7 +12,7 @@ Newest entry first. Updated at the end of every session.
 - Verify moved off the GitHub daily run (Reacher can't be reached from GitHub). It still runs every morning from `daily_write.bat`.
 - Live check: xq7zz81test@gmail.com = invalid, a DB-valid Gmail = valid. Sam's own Gmail still to run.
 
-**Funnel**: unchanged from 2026-11-29 (no verifications run; `max_verifications_per_day` still 0).
+**First Reacher batch (top 100 tier-1, not WA):** 53 saved: 40 valid, 8 invalid, 4 unknown, 1 catch-all. The other 47 are still unverified because Docker Desktop crashed mid-run. Fixed: Reacher going away mid-run now stops the run ("stopped responding") and no longer counts toward the circuit breaker. A hand-picked id list (`run(ids=...)`) now skips the verify-ahead limit. `max_verifications_per_day` is 100 (set by Sam). The overnight 500 batch (`cache/overnight_verify.py`) was stopped before it started and is waiting on Docker.
 
 **Open problems**
 - Docker Desktop and the Reacher container must be running at 8:00 am for `daily_write.bat`. Set Docker to start at login and the container to `--restart unless-stopped`.

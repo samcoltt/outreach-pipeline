@@ -65,6 +65,14 @@ def reacher_unit_checks():
             return httpx.Response(500) if request.url.path != "/version" else httpx.Response(200, json={})
         v = verify.ReacherVerifier("http://reacher.test", client=httpx.Client(transport=httpx.MockTransport(http_500)))
         assert v.check("x@gmail.com") is None, "HTTP error -> retry later"
+        v = reacher(lambda e: reply("safe"))
+        v.check("first@gmail.com")
+        v.http = httpx.Client(transport=httpx.MockTransport(lambda r: (_ for _ in ()).throw(httpx.ConnectError("gone"))))
+        try:
+            v.check("second@gmail.com")
+            raise AssertionError("Reacher going away mid-run must stop the run, not count as unknown")
+        except verify.Stop as e:
+            assert "stopped responding" in str(e), e
         print("Reacher answers map to valid / invalid / catch_all / unknown / retry later.")
 
         slept.clear()

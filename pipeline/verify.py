@@ -105,6 +105,9 @@ class ReacherVerifier(Verifier):
             r = self.http.post(self.url + "/v0/check_email", json={"to_email": email}, timeout=120)
             r.raise_for_status()
             return self.result(r.json())
+        except httpx.ConnectError:  # Reacher itself went away mid-run (e.g. Docker crashed): not IP pushback
+            raise Stop(f"Reacher stopped responding at {self.url} after {self.checked - 1} checks. Restart Docker Desktop. "
+                       "Checks already done are saved.")
         except (httpx.HTTPError, ValueError, KeyError, AttributeError, TypeError):
             return None  # timeout, server error or malformed answer: retry on a later run
 
@@ -205,6 +208,8 @@ def run(verifier: Verifier | None = None, ids: list[int] | None = None, fallback
     ready = (eligible().in_("status", ["new", "drafted", "approved"]).in_("verify_status", ["valid", "catch_all"])
              .limit(1000).execute().data)
     room = max(VERIFY_AHEAD_DAYS * int(db.get_setting("daily_draft_limit") or 0) - len(ready), 0)
+    if ids:
+        room = len(ids)  # a hand-picked batch skips the verify-ahead limit (the daily cap still applies)
     first = db.all_rows(only(eligible().eq("status", "new").is_("verified_at", "null")))
     todo = again + first[:room]
     held = len(first) - len(first[:room])
@@ -254,7 +259,7 @@ def run(verifier: Verifier | None = None, ids: list[int] | None = None, fallback
                    + (f", {held} held until closer to sending" if held else ""))
         db.update("runs", {"finished_at": now(), "ok": not tripped, "summary": summary}, id=run_id)
         return summary
-    except Stop as e:  # raised before Reacher's first check, so nothing was marked
+    except Stop as e:  # Reacher down: before the first check nothing was marked; mid-run, finished checks are saved
         db.update("runs", {"finished_at": now(), "ok": False, "summary": str(e)}, id=run_id)
         return str(e)
     except Exception as e:
