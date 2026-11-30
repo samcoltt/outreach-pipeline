@@ -7,3 +7,6 @@ cache/
 raw/
 *.log
 .DS_Store
+
+# Sam's local folder of files to hand to the verification PC (copies; the real ones live at the repo root)
+SEND TO PC/
