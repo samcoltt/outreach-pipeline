@@ -13,6 +13,8 @@ Newest entry first. Updated at the end of every session.
 - Live check: xq7zz81test@gmail.com = invalid, a DB-valid Gmail = valid. Sam's own Gmail still to run.
 
 **First Reacher batch (top 100 tier-1, not WA):** 53 saved: 40 valid, 8 invalid, 4 unknown, 1 catch-all. The other 47 are still unverified because Docker Desktop crashed mid-run. Fixed: Reacher going away mid-run now stops the run ("stopped responding") and no longer counts toward the circuit breaker. A hand-picked id list (`run(ids=...)`) now skips the verify-ahead limit. `max_verifications_per_day` is 100 (set by Sam). The overnight 500 batch (`cache/overnight_verify.py`) was stopped before it started and is waiting on Docker.
+- **Why Docker crashed:** Reacher's built-in Chromium (used for Yahoo/Hotmail checks) crashed at 2:41 am, and WSL wrote a 232 GB crash dump to `%TEMP%\wsl-crashes`. That filled the disk. Sam deleted it. Fixes: Reacher was recreated with Yahoo and Hotmail on SMTP (`RCH__OVERRIDES__YAHOO__TYPE=smtp`, `RCH__OVERRIDES__HOTMAILB2C__TYPE=smtp`, confirmed in its config log), `--restart unless-stopped`, logs capped at 3×10 MB, localhost only. `%UserProfile%\.wslconfig` has `maxCrashDumpCount=1` (takes effect after the next WSL restart). `reacher_fallback_millionverifier` = true: MillionVerifier answers Reacher's unknowns (roughly 35% of the list is Yahoo/AOL/AT&T/Microsoft; balance 437). Unknowns from Yahoo or Microsoft mail servers no longer count toward the circuit breaker.
+- 500 batch relaunched 11:29 am 2026-11-30. Log: `cache/overnight_verify.log`.
 
 **Open problems**
 - Docker Desktop and the Reacher container must be running at 8:00 am for `daily_write.bat`. Set Docker to start at login and the container to `--restart unless-stopped`.

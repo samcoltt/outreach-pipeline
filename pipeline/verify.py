@@ -31,6 +31,7 @@ STALE_DAYS = 30
 VERIFY_AHEAD_DAYS = 3  # keep this many days of drafts (x daily_draft_limit) verified and waiting
 PRE_SEND = {"queued", "drafted", "approved"}  # an invalid address gets pulled back out of these
 BREAKER = 5  # this many unknown/unanswered checks in a row stops the run (servers likely pushing back on our IP)
+SOFT_MX = ("yahoodns.net", "olc.protection.outlook.com")  # Yahoo/AOL/AT&T, Hotmail/Outlook/Live/MSN: unknown is normal
 
 
 class Stop(Exception):
@@ -101,6 +102,7 @@ class ReacherVerifier(Verifier):
         else:
             sleep(self.delay)
         self.checked += 1
+        self.expected_unknown = False
         try:
             r = self.http.post(self.url + "/v0/check_email", json={"to_email": email}, timeout=120)
             r.raise_for_status()
@@ -111,9 +113,12 @@ class ReacherVerifier(Verifier):
         except (httpx.HTTPError, ValueError, KeyError, AttributeError, TypeError):
             return None  # timeout, server error or malformed answer: retry on a later run
 
-    @staticmethod
-    def result(data: dict) -> str | None:
+    def result(self, data: dict) -> str | None:
         reach, smtp, misc = data["is_reachable"], data.get("smtp") or {}, data.get("misc") or {}
+        # Yahoo and Microsoft consumer mail (Chrome checks are off) answer "unknown" from a home IP as a matter of
+        # course; those don't count toward the circuit breaker. Also catches AT&T/BellSouth, which Yahoo hosts.
+        mx = " ".join((data.get("mx") or {}).get("records") or []).lower()
+        self.expected_unknown = any(host in mx for host in SOFT_MX)
         if reach == "risky":
             if smtp.get("is_catch_all"):
                 return "catch_all"
@@ -233,7 +238,10 @@ def run(verifier: Verifier | None = None, ids: list[int] | None = None, fallback
                 status = verifier.check(c["email"])
                 used += 1
                 n["paid"] += 1
-                streak = streak + 1 if status in (None, "unknown") else 0
+                if status not in (None, "unknown"):
+                    streak = 0
+                elif not getattr(verifier, "expected_unknown", False):
+                    streak += 1
                 tripped = streak >= BREAKER
                 if status == "unknown" and fallback and used < cap and fallback.credits_left() > 0:
                     status = fallback.check(c["email"]) or "unknown"

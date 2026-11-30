@@ -167,6 +167,13 @@ def main():
             assert "1 unknowns re-asked" in out, out
             print("Reacher unknown -> MillionVerifier fallback works.")
 
+            yahoo = reply("unknown")
+            yahoo["mx"] = {"accepts_mail": True, "records": ["mta5.am0.yahoodns.net."]}
+            v = reacher(lambda e: yahoo if e[-11:-10] in "234567" else reply("safe"))
+            out = verify.run(verifier=v, ids=fresh[2:])
+            assert len(v.calls) == 6 and "circuit breaker" not in out, ("Yahoo/Microsoft unknowns don't trip it", out)
+            db.client().table("contacts").update({"verified_at": None, "verify_status": "unverified"}).in_("id", fresh[2:]).execute()
+
             v = reacher(lambda e: reply("unknown"))
             out = verify.run(verifier=v, ids=fresh[2:])
             assert len(v.calls) == verify.BREAKER and "circuit breaker" in out, (v.calls, out)
