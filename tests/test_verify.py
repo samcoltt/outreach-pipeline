@@ -86,6 +86,9 @@ def reacher_unit_checks():
 
 
 def main():
+    # These tests flip the real verify_enabled / verify_now settings, which a live worker reads mid-run.
+    if db.client().table("runs").select("id").eq("job", "verify").is_("finished_at", "null").limit(1).execute().data:
+        raise SystemExit("A verify run is going (or one crashed and is stuck on 'running'). Run these tests when it's done.")
     verify._mx.update({"gmail.com": True, "no-mail-here.invalid": False, "dns-down.example": None})
     assert verify.free_check("bad address@gmail.com") == "invalid"
     assert verify.free_check("x@no-mail-here.invalid") == "invalid"
@@ -158,6 +161,7 @@ def main():
             print("Reacher not running: the run stops and marks nothing.")
 
             mv = FakeVerifier({"reacher-test-0@gmail.com": "valid"})
+            mv.NAME = "MillionVerifier"
             v = reacher(lambda e: reply("unknown") if e.endswith("-0@gmail.com") else reply("safe"))
             out = verify.run(verifier=v, ids=fresh[:2], fallback=mv)
             assert mv.calls == ["reacher-test-0@gmail.com"], "only Reacher's unknowns go to MillionVerifier"
@@ -165,6 +169,9 @@ def main():
                    .in_("id", fresh[:2]).execute().data}
             assert got == {"reacher-test-0@gmail.com": "valid", "reacher-test-1@gmail.com": "valid"}, got
             assert "1 unknowns re-asked" in out, out
+            by = {r["email"]: r["verified_by"] for r in db.client().table("contacts").select("email, verified_by")
+                  .in_("id", fresh[:2]).execute().data}
+            assert by == {"reacher-test-0@gmail.com": "MillionVerifier", "reacher-test-1@gmail.com": "Reacher"}, by
             print("Reacher unknown -> MillionVerifier fallback works.")
 
             yahoo = reply("unknown")

@@ -4,7 +4,7 @@
 </div>
 <dl class="kv">
   {% for k in ["office", "jurisdiction", "state", "contact_type", "email", "phone", "website_url", "has_good_website",
-               "election_date", "filing_date", "verify_status", "verified_at", "status", "source_url", "scraped_at", "notes"] %}
+               "election_date", "filing_date", "verify_status", "verified_by", "verified_at", "status", "source_url", "scraped_at", "notes"] %}
   <dt>{{ k.replace('_', ' ') }}</dt>
   <dd>{% if k.endswith('_at') %}{{ c[k] | ts }}{% elif c[k] is none %}<span class="muted">-</span>{% else %}{{ c[k] }}{% endif %}</dd>
   {% endfor %}

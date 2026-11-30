@@ -29,7 +29,7 @@
         <td>{{ c.contact_type }}</td>
         <td>{% if c.has_good_website %}<span title="{{ c.website_url }}">has site</span>{% elif c.has_good_website == false %}<span class="good">no site</span>{% else %}<span class="muted">not checked</span>{% endif %}</td>
         <td>{{ c.email or '' }}</td>
-        <td class="{{ 'good' if c.verify_status == 'valid' else 'bad' if c.verify_status == 'invalid' }}">{{ c.verify_status }}</td>
+        <td class="{{ 'good' if c.verify_status == 'valid' else 'bad' if c.verify_status == 'invalid' }}">{{ c.verify_status }}{% if c.verified_by %} <span class="muted">({{ c.verified_by }})</span>{% endif %}</td>
         <td>{{ c.status }}</td><td>{{ c.election_date or '' }}</td>
       </tr>
     {% endfor %}

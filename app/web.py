@@ -184,7 +184,7 @@ def credit_outlook(queue: list[dict]) -> dict:
 def contacts(request: Request):
     f = {k: request.query_params[k].strip() for k in ("state", "contact_type", "status", "verify_status")
          if request.query_params.get(k, "").strip()}
-    query = q("contacts").select("id, full_name, office, jurisdiction, state, contact_type, email, verify_status, status, "
+    query = q("contacts").select("id, full_name, office, jurisdiction, state, contact_type, email, verify_status, verified_by, status, "
                                  "election_date, has_good_website, website_url")
     for k, v in f.items():
         query = query.eq(k, v.upper() if k == "state" else v)

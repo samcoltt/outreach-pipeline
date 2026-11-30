@@ -193,8 +193,9 @@ def eligible():
     return db.client().table("send_order").select("id, email, status, verify_status, test_run, queue_rank")
 
 
-def save(contact: dict, verify_status: str):
-    fields = {"verify_status": verify_status, "verified_at": now()}
+def save(contact: dict, verify_status: str, by: str = "Free check"):
+    """by: the tool that decided (Reacher, MillionVerifier, or Free check = format/MX). Shown on the Contacts page."""
+    fields = {"verify_status": verify_status, "verified_at": now(), "verified_by": by}
     if verify_status == "invalid" and contact["status"] in PRE_SEND:
         fields["status"] = "new"
     db.update("contacts", fields, id=contact["id"])
@@ -288,12 +289,15 @@ def run(verifier: Verifier | None = None, ids: list[int] | None = None, fallback
                 elif not getattr(verifier, "expected_unknown", False):
                     streak += 1
                 tripped = streak >= BREAKER
+                by = verifier.NAME
                 if status == "unknown" and fallback and used < cap and fallback.credits_left() > 0:
-                    status = fallback.check(c["email"]) or "unknown"
+                    second = fallback.check(c["email"])
                     used += 1
                     n["fallback"] += 1
+                    if second:
+                        status, by = second, fallback.NAME
                 if status:
-                    save(c, status)
+                    save(c, status, by)
                     n["invalid"] += status == "invalid"
                 else:
                     n["retry"] += 1
