@@ -21,6 +21,7 @@
   {% for job in jobs %}{% set r = last_runs.get(job) %}
   <span class="run">{{ job }} <b class="{{ 'bad' if r and r.ok == false }}">{{ r.started_at | ts if r else 'never' }}</b></span>
   {% endfor %}
+  <button onclick="location.reload()" style="margin-left:auto">Refresh</button>
 </header>
 <main>{% block main %}{% endblock %}</main>
 <aside id="drawer"></aside>
