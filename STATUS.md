@@ -2,6 +2,24 @@
 
 Newest entry first. Updated at the end of every session.
 
+## 2026-11-30 (night): personal vs generic test, self-updating writer, inbound mockups + drafts
+
+**Built or changed**
+- `RESEARCH_cold_email.md`: researched baseline (expect 2 to 4% replies, about 1% positive). It became playbook v1 (`pipeline/writer/playbook_v1.md`): 50 to 80 word first emails, an interest question instead of a meeting ask, 2 to 5 word subjects.
+- **Experiment** (`pipeline/experiment.py`): each new contact gets an arm, personal (written from their row) or generic (a pool of 3 shared versions per angle, only the first name changes), independent of the angle. Even split until each arm has `style_min_sends` (300) sends, then Thompson sampling with a 10% floor. Arm and playbook are stored on every email. `python -m pipeline experiment` prints the scoreboard; the Angles page shows it.
+- **Learner** (`pipeline/learn.py`, in `daily_write.bat`): weekly, once the live playbook has 150 sends, Claude rewrites the playbook from the scoreboard, winning and silent emails, and real replies. It goes live by itself (`auto_learn`) and is rolled back by itself if there's a 90% chance it does worse. Playbooks that touch the rules (links, "no website", public money, fake Re:, urgency) are rejected automatically. `auto_approve_angles` lets Claude's challenger angles go live too. Drafts are still reviewed.
+- **Inbound** (`pipeline/inbound.py`, `inbound_worker.bat` every 15 min): Instantly replies + Gmail (IMAP, app password, read-only) are sorted by Claude. Warm ones (interested, question, inquiry) log a positive reply, get a mockup site (`pipeline/mockup.py`) and a reply draft saved to Gmail Drafts; not-now gets a short draft; stop goes to do_not_contact. Nothing is sent. New **Inbox** page.
+- Mockups: one-file interactive sites (sections, mobile menu, working-looking forms, English/Español switch), only the person's own facts, "Sample text" labels, checked for network access and invented claims, served sandboxed, noindex, unguessable links. Published to Cloudflare Pages (`preview.capitalwebdesigners.com`) when the keys are set.
+- Migration 016. New tests: `tests/test_experiment.py`, `tests/test_inbound.py` (offline). The writer, learner and inbound flow were also run end to end on a fake database.
+
+**To do before it runs**
+- Run migration 016. Add `GMAIL_APP_PASSWORD` and the Cloudflare keys to `.env`, create the `cwd-previews` Pages project, register `inbound_worker.bat` (README: Inbound workflow setup).
+- In Instantly: send window 7 to 10 am recipient time, weekdays; step delays 3 then 5 days.
+
+**Decisions**
+- Sam asked for automatic learning, so `auto_learn` and `auto_approve_angles` default to true. The fixed rules, the automated checks and the review queue stay.
+- Warm replies are drafted from sam@capitalwebdesigners.com (cold mail still never sends from the main domain).
+
 ## 2026-11-30 (afternoon): verification moves to an always-on PC
 
 **Built or changed**

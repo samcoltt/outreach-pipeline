@@ -15,11 +15,14 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
 from pipeline import db, optimizer, sources as pipeline_sources, writer, records, verify as pipeline_verify
+from pipeline import experiment, learn, mockup
 from pipeline.__main__ import JOBS
 
 HERE = Path(__file__).parent
 app = FastAPI()
 app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
+mockup.PREVIEWS.mkdir(exist_ok=True)
+app.mount("/previews", StaticFiles(directory=mockup.PREVIEWS, html=True), name="previews")  # mockups, viewable before they're published
 templates = Jinja2Templates(directory=HERE / "templates")
 
 STATUSES = ["new", "skipped_has_site", "no_public_email", "queued", "drafted", "approved", "in_instantly", "replied", "interested", "won", "lost", "do_not_contact"]
@@ -29,7 +32,9 @@ WEBSITE = {"has site": ("eq", True), "no site": ("eq", False), "not checked": ("
 HAS_EMAIL = {"has email": ("not_is", "null"), "no email": ("is_", "null")}
 CHOICES = {"writer": ["claude", "ollama"], "auto_approve": ["false", "true"], "instantly_enabled": ["false", "true"], "kill_switch": ["off", "on"],
            "website_check_enabled": ["false", "true"], "send_washington": ["false", "true"],
-           "reacher_fallback_millionverifier": ["false", "true"], "verify_enabled": ["false", "true"]}
+           "reacher_fallback_millionverifier": ["false", "true"], "verify_enabled": ["false", "true"],
+           "style_experiment": ["on", "off"], "auto_learn": ["true", "false"], "auto_approve_angles": ["true", "false"],
+           "inbound_enabled": ["true", "false"]}
 LOW_CREDITS = 200  # warn on Overview below this MillionVerifier balance (only when MillionVerifier is the verifier)
 LONG_TEXT = {"footer_address", "offer_text"}
 
@@ -75,7 +80,12 @@ async def same_origin_posts(request: Request, call_next):
     origin = request.headers.get("origin")
     if request.method == "POST" and origin and origin != f"{request.url.scheme}://{request.url.netloc}":
         return HTMLResponse("Blocked cross-site request", 403)
-    return await call_next(request)
+    response = await call_next(request)
+    if request.url.path.startswith("/previews"):
+        # Mockups are written by Claude from strangers' emails: run them sandboxed, as their own origin, unable to
+        # reach this dashboard or the network. (POSTs from them carry Origin: null, which the check above blocks.)
+        response.headers["Content-Security-Policy"] = mockup.CSP
+    return response
 
 
 @app.exception_handler(Exception)
@@ -310,8 +320,72 @@ async def edit_email(request: Request, eid: int):
 def angles(request: Request):
     variants = q("variants").select("*").order("created_at", desc=True).execute().data
     stats = optimizer.angle_stats()
+    arms = experiment.outcomes("style")
+    pb_stats = experiment.outcomes("playbook_id")
+    playbooks = q("playbooks").select("*").order("version", desc=True).limit(20).execute().data
     return render(request, "angles.html", variants=variants, stats=lambda vid: stats.get(vid) or optimizer.empty(),
-                  shares=optimizer.shares(optimizer.live_angles(), stats), min_sends=optimizer.MIN_SENDS)
+                  shares=optimizer.shares(optimizer.live_angles(), stats), min_sends=optimizer.MIN_SENDS,
+                  styles=experiment.STYLES, arms=lambda s: arms.get(s) or experiment.empty(),
+                  arm_best=experiment.chance_best({s: arms.get(s) or experiment.empty() for s in experiment.STYLES}),
+                  arm_best_reply=experiment.chance_best({s: arms.get(s) or experiment.empty() for s in experiment.STYLES}, "reply"),
+                  verdict=experiment.verdict(arms), playbooks=playbooks,
+                  pb=lambda pid: pb_stats.get(pid) or experiment.empty(),
+                  style_min=int(db.get_setting("style_min_sends") or 300))
+
+
+@app.post("/playbooks/{pid}/{action}")
+def review_playbook(pid: int, action: str):
+    """approve: a proposed playbook goes live. reject: it's dropped. restore: an older version goes live again."""
+    row = db.select("playbooks", id=pid)
+    if not row or action not in ("approve", "reject", "restore"):
+        raise HTTPException(404)
+    if action == "reject":
+        db.update("playbooks", {"status": "rejected"}, id=pid, status="proposed")
+    elif row[0]["status"] != "active":
+        current = q("playbooks").select("*").eq("status", "active").limit(1).execute().data
+        learn.activate(pid, current[0] if current else None)
+    return back("/angles")
+
+
+# ---------- Inbox: replies and inquiries, with their mockups and drafts ----------
+
+INBOX_VIEWS = {"to send": ["ready"], "waiting or failed": ["new", "failed"], "logged": ["no_action"], "done": ["sent", "dismissed"]}
+
+
+def inbound_running() -> bool:
+    r = q("runs").select("started_at, finished_at").eq("job", "inbound").order("started_at", desc=True).limit(1).execute().data
+    return bool(r) and not r[0]["finished_at"] and r[0]["started_at"] > ago(minutes=30)
+
+
+@app.get("/inbox")
+def inbox(request: Request):
+    view = request.query_params.get("view", "to send")
+    rows = (q("inbound").select("*, contacts(full_name, office, jurisdiction, state, contact_type)")
+            .in_("status", INBOX_VIEWS.get(view, ["ready"])).order("received_at", desc=True).limit(200).execute().data)
+    counts = Counter(r["status"] for r in q("inbound").select("status").execute().data)
+    return render(request, "inbox.html", rows=rows, view=view, views=INBOX_VIEWS, running=inbound_running(),
+                  counts={v: sum(counts[s] for s in st) for v, st in INBOX_VIEWS.items()},
+                  published=mockup.configured(), gmail=bool(os.environ.get("GMAIL_APP_PASSWORD")))
+
+
+@app.post("/inbox/check")
+def inbox_check():
+    # Runs on this computer in the background (it needs your Claude login); the result shows under Job health.
+    if not inbound_running():
+        flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
+        subprocess.Popen([sys.executable, "-m", "pipeline", "inbound"], cwd=HERE.parent, creationflags=flags,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    return back("/inbox")
+
+
+@app.post("/inbox/{iid}/{action}")
+def inbox_action(iid: int, action: str):
+    new = {"sent": {"status": "sent"}, "dismiss": {"status": "dismissed"},
+           "retry": {"status": "new", "attempts": 0, "error": None}}.get(action)
+    if not new:
+        raise HTTPException(404)
+    db.update("inbound", {**new, "updated_at": datetime.now(timezone.utc).isoformat()}, id=iid)
+    return HTMLResponse("") if action != "retry" else back("/inbox?view=waiting%20or%20failed")
 
 
 @app.post("/angles/{vid}/{action}")

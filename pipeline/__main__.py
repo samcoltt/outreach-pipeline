@@ -11,6 +11,9 @@ JOBS = {
     "push": "Send approved sequences to Instantly",
     "stats": "Pull replies, bounces and unsubscribes from Instantly",
     "optimize": "Score pitch angles and propose new ones",
+    "inbound": "Read replies and inquiries; warm ones get a mockup site and a Gmail draft (runs locally)",
+    "learn": "Update the writing playbook from what's getting replies, or roll it back (runs locally)",
+    "experiment": "Scoreboard: personal vs generic, playbooks and angles, with the chance each is best",
 }
 
 
@@ -29,6 +32,12 @@ def main():
     o = sub.choices["optimize"]
     o.add_argument("--dry-run", action="store_true", help="show stats, allocation and kill-switch verdict; change nothing")
     o.add_argument("--force", action="store_true", help="propose a challenger even if one was proposed this week")
+    i = sub.choices["inbound"]
+    i.add_argument("--fetch-only", action="store_true", help="pull new mail into the Inbox page; don't sort or draft")
+    i.add_argument("--id", type=int, help="handle (or redo) one inbound message by id")
+    lr = sub.choices["learn"]
+    lr.add_argument("--force", action="store_true", help="write a new playbook now (skips the one-week wait)")
+    lr.add_argument("--dry-run", action="store_true", help="show what it would do; change nothing")
     args = parser.parse_args()
 
     if args.job == "scrape":
@@ -72,6 +81,15 @@ def main():
     elif args.job == "optimize":
         from pipeline import optimizer
         print(optimizer.run(dry_run=args.dry_run, force=args.force))
+    elif args.job == "inbound":
+        from pipeline import inbound
+        print(inbound.run(fetch_only=args.fetch_only, only_id=args.id))
+    elif args.job == "learn":
+        from pipeline import learn
+        print(learn.run(force=args.force, dry_run=args.dry_run))
+    elif args.job == "experiment":
+        from pipeline import experiment
+        print(experiment.report())
     else:
         print(f"'{args.job}' is not built yet.")
 

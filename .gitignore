@@ -10,3 +10,6 @@ raw/
 
 # Sam's local folder of files to hand to the verification PC (copies; the real ones live at the repo root)
 SEND TO PC/
+
+# Mockup sites built for real people (names in the folder names): never in git
+previews/

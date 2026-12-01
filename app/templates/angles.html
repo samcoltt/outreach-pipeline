@@ -4,7 +4,48 @@
 {% set proposed = variants | selectattr("status", "equalto", "proposed") | list %}
 <h1>Angles</h1>
 
-<h2>Performance</h2>
+<h2>Experiment: personal vs generic</h2>
+<div class="panel" style="padding:8px 12px;margin-bottom:8px">{{ verdict }}
+  <span class="muted">&middot; {{ 'on' if settings.style_experiment != 'off' else 'off (everyone gets personal)' }}; the split stays even until each arm has {{ style_min }} sends</span></div>
+<div class="panel">
+  <table class="grid">
+    <thead><tr><th>Arm</th><th class="num">Sends</th><th class="num">Replies</th><th class="num">Reply rate</th><th class="num">Positive</th>
+      <th class="num">Positive rate</th><th class="num">Unsubs</th><th class="num">Chance best (positive)</th><th class="num">Chance best (any reply)</th></tr></thead>
+    <tbody>
+    {% for s in styles %}{% set a = arms(s) %}
+      <tr><td>{{ s }}</td><td class="num">{{ a.sends }}</td><td class="num">{{ a.reply }}</td>
+        <td class="num">{{ '%.1f%%' % (100 * a.reply / a.sends) if a.sends else '-' }}</td><td class="num">{{ a.positive_reply }}</td>
+        <td class="num">{{ '%.1f%%' % (100 * a.positive_reply / a.sends) if a.sends else '-' }}</td><td class="num">{{ a.unsubscribe }}</td>
+        <td class="num">{{ '%.0f%%' % (100 * arm_best[s]) }}</td><td class="num">{{ '%.0f%%' % (100 * arm_best_reply[s]) }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+
+<h2>Writing playbook</h2>
+{% for p in playbooks %}{% set st = pb(p.id) %}
+<section class="seq panel">
+  <header>
+    <div><b>v{{ p.version }}</b> <span class="{{ 'good' if p.status == 'active' else 'bad' if p.status in ('rolled_back', 'rejected') else 'muted' }}">{{ p.status }}</span>
+      <span class="muted">by {{ p.created_by }}, {{ p.created_at | ts }} &middot; {{ st.sends }} sent, {{ st.reply }} replies, {{ st.positive_reply }} positive
+      {% if st.sends %}({{ '%.1f%%' % (100 * st.positive_reply / st.sends) }} positive){% endif %}</span>
+      {% if p.changes %}<div class="muted">{{ p.changes }}{% if p.evidence %} &middot; {{ p.evidence }}{% endif %}</div>{% endif %}</div>
+    <div>
+      {% if p.status == 'proposed' %}
+        <form method="post" action="/playbooks/{{ p.id }}/reject" style="display:inline"><button class="danger">Reject</button></form>
+        <form method="post" action="/playbooks/{{ p.id }}/approve" style="display:inline"><button class="primary">Make live</button></form>
+      {% elif p.status in ('retired', 'rolled_back') %}
+        <form method="post" action="/playbooks/{{ p.id }}/restore" style="display:inline"><button onclick="return confirm('Make v{{ p.version }} the live playbook again?')">Restore</button></form>
+      {% endif %}
+    </div>
+  </header>
+  {% if p.status in ('active', 'proposed') %}<div class="body" style="padding:10px 12px;border:0">{{ p.body }}</div>{% endif %}
+</section>
+{% else %}
+<div class="panel empty">No playbook yet. Version 1 (the researched baseline) is created on the next write.</div>
+{% endfor %}
+
+<h2>Angle performance</h2>
 {% if live %}
 <div class="toolbar"><input class="filter" data-table="angles" placeholder="Filter rows"></div>
 <div class="panel">

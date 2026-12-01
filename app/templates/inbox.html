@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+{% block main %}
+<h1>Inbox <span class="muted">replies and inquiries; warm ones get a mockup and a draft. You send every reply yourself.</span></h1>
+<div class="toolbar">
+  <form method="post" action="/inbox/check" style="display:inline">
+    {% if running %}<button disabled>Checking mail&hellip;</button>{% else %}<button class="primary">Check mail now</button>{% endif %}
+  </form>
+  {% for v in views %}<a href="/inbox?view={{ v | urlencode }}"><button class="{{ 'primary' if v == view }}" type="button">{{ v }} ({{ counts[v] }})</button></a>{% endfor %}
+  {% set r = last_runs.get('inbound') %}{% if r %}<span class="muted">Last check: {{ r.started_at | ts }}, {{ r.summary }}</span>{% endif %}
+</div>
+{% if not gmail %}<div class="alert">Gmail isn't connected (GMAIL_ADDRESS / GMAIL_APP_PASSWORD in .env): inquiries to your main inbox aren't read, and drafts stay on this page.</div>{% endif %}
+{% if not published %}<div class="alert">Mockups aren't published (no Cloudflare keys in .env): they open here, and drafts carry [MOCKUP LINK] for you to replace.</div>{% endif %}
+
+{% for r in rows %}
+<section class="seq panel">
+  <header>
+    <div><b>{{ r.contacts.full_name if r.contacts else (r.from_name or r.from_email) }}</b>
+      <span class="muted">{% if r.contacts %}{{ r.contacts.office or '' }}{{ ', ' + r.contacts.jurisdiction if r.contacts.jurisdiction }} {{ r.contacts.state or '' }} &middot; {% endif %}{{ r.from_email or '' }} &middot; {{ r.source }} &middot; {{ r.received_at | ts }}</span>
+      <div><span class="pill {{ 'good' if r.category in ('interested', 'question', 'inquiry') else '' }}">{{ r.category or 'not sorted yet' }}</span>
+        <span class="muted">{{ r.summary or '' }}</span>
+        {% if r.error %}<span class="bad">{{ r.error }} (try {{ r.attempts }} of 3)</span>{% endif %}</div>
+    </div>
+    <div>
+      {% if r.mockup_slug %}<a href="/previews/{{ r.mockup_slug }}/" target="_blank"><button type="button">Open mockup</button></a>{% endif %}
+      {% if r.mockup_url %}<a href="{{ r.mockup_url }}" target="_blank"><button type="button">Live link</button></a>{% endif %}
+      {% if r.status == 'ready' %}
+        {% if r.draft_saved %}<a href="https://mail.google.com/mail/u/0/#drafts" target="_blank"><button type="button">Open Gmail drafts</button></a>{% endif %}
+        <button class="danger" hx-post="/inbox/{{ r.id }}/dismiss" hx-target="closest .seq" hx-swap="outerHTML">Dismiss</button>
+        <button class="primary" hx-post="/inbox/{{ r.id }}/sent" hx-target="closest .seq" hx-swap="outerHTML">Mark sent</button>
+      {% elif r.status in ('failed', 'new') %}
+        <form method="post" action="/inbox/{{ r.id }}/retry" style="display:inline"><button>Retry</button></form>
+      {% endif %}
+    </div>
+  </header>
+  <div class="email">
+    <div>
+      <div class="muted">They wrote{{ ': ' + r.subject if r.subject }}</div>
+      <div class="body">{{ r.body or '' }}</div>
+    </div>
+    <div class="checks">
+      {% if r.draft_body %}
+        <div class="{{ 'good' if r.draft_saved else 'bad' }}">{{ 'draft is in Gmail' if r.draft_saved else 'draft not in Gmail: copy it from below' }}</div>
+        {% if '[Sam:' in r.draft_body or '[MOCKUP LINK]' in r.draft_body %}<div class="bad">has [placeholders] to fill in</div>{% endif %}
+      {% endif %}
+    </div>
+  </div>
+  {% if r.draft_body %}
+  <div class="email">
+    <div><div class="muted">Draft reply: {{ r.draft_subject }}</div><textarea rows="10" readonly>{{ r.draft_body }}</textarea></div>
+    <div class="checks muted">Edit and send it from Gmail. Check the mockup first: it's sample text until they send their own words.</div>
+  </div>
+  {% endif %}
+</section>
+{% else %}
+<div class="panel empty">Nothing here.</div>
+{% endfor %}
+{% endblock %}

@@ -11,14 +11,14 @@
 <nav class="side">
   <div class="brand">Capital Web Designs</div>
   {% for p, label in [("overview", "Overview"), ("contacts", "Contacts"), ("sources", "Sources"),
-                      ("drafts", "Drafts"), ("angles", "Angles"), ("settings", "Settings")] %}
+                      ("drafts", "Drafts"), ("inbox", "Inbox"), ("angles", "Angles"), ("settings", "Settings")] %}
   <a href="/{{ '' if p == 'overview' else p }}" class="{{ 'on' if page == p }}">{{ label }}</a>
   {% endfor %}
 </nav>
 <header class="top">
   <span class="pill {{ 'bad' if settings.kill_switch == 'on' else 'good' }}">Kill switch: {{ settings.kill_switch or 'off' }}</span>
   <span class="pill {{ 'good' if settings.instantly_enabled == 'true' }}">Instantly: {{ 'on' if settings.instantly_enabled == 'true' else 'off' }}</span>
-  {% for job in jobs %}{% set r = last_runs.get(job) %}
+  {% for job in jobs if job != 'experiment' %}{% set r = last_runs.get(job) %}
   <span class="run">{{ job }} <b class="{{ 'bad' if r and r.ok == false }}">{{ r.started_at | ts if r else 'never' }}</b></span>
   {% endfor %}
   <button onclick="location.reload()" style="margin-left:auto">Refresh</button>

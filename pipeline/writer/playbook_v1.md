@@ -1,0 +1,8 @@
+- Email 1 aims for 50 to 80 words in 2 or 3 short paragraphs: one line on who I am, one or two lines on what I'd do for them, then one question.
+- End email 1 by asking for interest, not a meeting or a call. Good: "Want me to put one together?" or "Worth a look?" Never ask for a call or a time to talk in a first email.
+- Make an offer they can say yes to without any effort on their part, if the angle allows one.
+- Subject: 2 to 5 plain words. Never "quick question" or anything that sounds like a sales tool.
+- One idea per email. A follow-up adds one new reason to reply; it never says "bumping this" or repeats email 1.
+- Email 3 is two or three sentences and makes "no thanks" easy.
+- Write like a person typing on a phone: short sentences, no bullet lists, no buzzwords (digital presence, online presence, elevate, seamless, solutions, leverage), no talk of ROI.
+- No flattery, no thanking them in advance, no apologizing for the email.
