@@ -144,14 +144,13 @@ def samples() -> tuple[str, str, str]:
     replied = {e["contact_id"] for e in ev if e["type"] == "reply"}
     silent = [e["contact_id"] for e in ev if e["type"] == "sent" and e["contact_id"] not in replied][-200:]
 
-    sig = "\n\n" + setting("sender_name", "Sam") + "\nFounder, Capital Web Designs"  # writer.TITLE
 
     def firsts(ids, n):
         if not ids:
             return "(none yet)"
         rows = (db.client().table("emails").select("subject, body, style").eq("step", 1).in_("contact_id", list(ids)[-n:])
                 .execute().data)
-        return "\n---\n".join(f"[{r['style'] or 'personal'}] subject: {r['subject']}\n{r['body'].split(sig)[0][:900]}"
+        return "\n---\n".join(f"[{r['style'] or 'personal'}] subject: {r['subject']}\n{r['body'][:900]}"
                               for r in rows) or "(none yet)"
 
     replies = (db.client().table("inbound").select("category, body").not_.is_("category", "null")

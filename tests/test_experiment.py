@@ -66,7 +66,7 @@ def main():
     assert all(e.startswith("Hi Jane,") for e in seq["emails"])
     allowed = writer.allowed_text(CONTACT, ANGLE, SETTINGS)
     for step, body in enumerate(seq["emails"], 1):
-        p = writer.check_email(step, seq["subject"] if step == 1 else "", body + "\n\n" + writer.signature(SETTINGS),
+        p = writer.check_email(step, seq["subject"] if step == 1 else "", body,
                                allowed, SETTINGS, True)["problems"]
         assert p == [], (step, p)
     print("A filled generic template passes every writer check.")

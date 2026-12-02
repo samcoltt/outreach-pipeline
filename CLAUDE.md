@@ -76,7 +76,7 @@ Variant stats (sends, replies, positive replies, unsubscribes, bounces) are comp
 
 **Sending and compliance (CAN-SPAM):**
 - Cold email never goes out from capitalwebdesigners.com, only from the sending domains connected in Instantly. Warm replies move to the main domain by hand.
-- Every email carries a footer with the physical mailing address (`settings.footer_address`) and a plain opt-out line. The From name and subject line are honest: no fake "Re:" or "Fwd:", no fake urgency.
+- Every email carries a footer with the physical mailing address and a plain opt-out line (reply "no thanks"). The signature and footer live only in the Instantly campaign steps (each step is `{{bodyN}}` plus Sam's footer); the pipeline's drafts carry none. "No thanks", "not interested" and stop replies go to `do_not_contact` automatically. The From name and subject line are honest: no fake "Re:" or "Fwd:", no fake urgency.
 - Check `do_not_contact` and Instantly's block list before every upload. Every unsubscribe goes into `do_not_contact` permanently, across all domains.
 - Only `valid` addresses go to the main campaign. `catch_all` addresses go to a separate low-volume campaign. `invalid` addresses are never sent. Re-verify any address older than 30 days before sending.
 

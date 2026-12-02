@@ -30,9 +30,6 @@ from pipeline.sources import now
 
 PROMPT = Template((Path(__file__).parent / "prompt.md").read_text(encoding="utf-8"))
 WORD_LIMITS = {1: 120, 2: 80, 3: 80}
-TITLE = "Founder, Capital Web Designs"
-TAGLINE = "Websites for local candidates and officeholders"
-OPT_OUT = "Not interested? Reply \"no thanks\" and I won't email you again."  # instantly.opt_out() acts on those replies
 SITE = "capitalwebdesigners.com"
 HUMANIZE = ("\n\nBefore you answer, run the humanizer:humanizer skill on your draft (the subject and all three emails) "
             "and apply its edits, while still following every rule above. Then output only the JSON.")
@@ -201,10 +198,6 @@ def fill(seq: dict, first: str) -> dict:
     return {"subject": seq["subject"].replace(GENERIC_NAME, first), "emails": [e.replace(GENERIC_NAME, first) for e in seq["emails"]]}
 
 
-def signature(settings: dict) -> str:
-    return f"{settings['sender_name']}\n{TITLE}\n{TAGLINE}\n{SITE}\n\nCapital Web Designs · {settings['footer_address']}\n{OPT_OUT}"
-
-
 # ---------- automated checks ----------
 
 def numbers(text: str) -> set[str]:
@@ -223,17 +216,12 @@ def proper_nouns(text: str) -> set[str]:
 
 def check_email(step: int, subject: str, body: str, allowed: str, settings: dict, humanized: bool) -> dict:
     problems = []
-    sig = "\n" + signature(settings)
-    main, _, tail = body.partition("\n" + settings["sender_name"] + "\n" + TITLE)
-    if sig.strip() not in body:
-        problems.append("signature, footer address or opt-out line missing or changed")
+    main = body  # the signature, mailing address and opt-out footer live in the Instantly campaign steps
     words = len(main.split())
     if words > WORD_LIMITS[step]:
         problems.append(f"{words} words, over the {WORD_LIMITS[step]} limit")
     if LINK.search(main) or ADDRESS.search(main):
         problems.append("link, email address or phone number in the body")
-    if any(m.group(0).lower() != SITE for m in LINK.finditer(tail)):
-        problems.append(f"a link other than {SITE} in the signature")
     text = f"{subject}\n{main}"
     spam = [w for w in SPAM if w in text.lower()] + (["exclamation marks"] if text.count("!") > 1 else [])
     if spam:
@@ -303,10 +291,10 @@ def todo(n: int, contact: int | None) -> list[dict]:
 
 def save(c: dict, angle: dict, seq: dict, humanized: bool, writer: str, settings: dict,
          style: str = "personal", playbook_id: int | None = None) -> bool:
-    allowed, tail = allowed_text(c, angle, settings), "\n\n" + signature(settings)
+    allowed = allowed_text(c, angle, settings)
     rows = []
     for step, text in enumerate(seq["emails"], 1):
-        subject, body = (seq["subject"].strip() if step == 1 else ""), text.strip() + tail
+        subject, body = (seq["subject"].strip() if step == 1 else ""), text.strip()
         rows.append({"contact_id": c["id"], "variant_id": angle["id"], "step": step, "subject": subject, "body": body,
                      "humanized": humanized, "writer": writer, "style": style, "playbook_id": playbook_id,
                      "checks": check_email(step, subject, body, allowed, settings, humanized)})
@@ -321,7 +309,7 @@ def save(c: dict, angle: dict, seq: dict, humanized: bool, writer: str, settings
 
 def run(limit: int | None = None, contact: int | None = None, writer: str | None = None) -> str:
     settings = {r["key"]: r["value"] for r in db.select("settings")}
-    missing = [k for k in ("sender_name", "footer_address", "offer_text") if not (settings.get(k) or "").strip()]
+    missing = [k for k in ("sender_name", "offer_text") if not (settings.get(k) or "").strip()]
     angles = optimizer.live_angles()
     problem = (f"Fill in {', '.join(missing)} on the Settings page first (every email needs them)" if missing
                else None if angles else "Approve at least one angle on the Angles page first")
