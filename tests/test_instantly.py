@@ -17,7 +17,8 @@ def fake(request: httpx.Request) -> httpx.Response:
     if path == "/campaigns/camp-main":
         steps = [{"variants": [{"body": "{{body%d}}" % i + ("<br>{{accountSignature}}" if FOOTER["on"] else "")}]} for i in (1, 2, 3)]
         return httpx.Response(200, json={"id": "camp-main", "name": "Test campaign", "open_tracking": True, "stop_on_reply": True,
-                                         "text_only": True, "sequences": [{"steps": steps}]}) \
+                                         "text_only": True, "sequences": [{"steps": steps}],
+                                         "email_list": ["a@send.com", "sam@capitalwebdesigners.airmailprimary.com"]}) \
             if request.method == "GET" else httpx.Response(200, json={"id": "camp-main"})
     if path == "/block-lists-entries":
         return httpx.Response(200, json={"items": [{"bl_value": "blocked-domain.com", "is_domain": True}]}
@@ -77,6 +78,7 @@ def main():
         patch = next(b for m, p, b in calls if m == "PATCH")
         sched = patch["campaign_schedule"]["schedules"][0]
         assert patch["open_tracking"] is False and patch["link_tracking"] is False and "stop_on_reply" not in patch, patch
+        assert patch["email_list"] == ["a@send.com"], patch  # the airmail inbox never sends
         assert sched["timezone"] == "America/Chicago" and sched["days"] == instantly.WEEKDAYS and sched["timing"]["from"] == "09:00"
         print("Push: uploads with subject1/body1-3 to the contact's time-zone campaign, skips the block list, stale checks and")
         print("zones with no campaign, and sets tracking off and a weekday 9-4 schedule in the campaign's own time zone.")

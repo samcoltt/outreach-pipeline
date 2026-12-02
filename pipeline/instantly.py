@@ -82,6 +82,7 @@ STATE_ZONE = {**dict.fromkeys("CT DE DC FL GA IN KY ME MD MA MI NH NJ NY NC OH P
               **dict.fromkeys("CA NV OR WA".split(), "pacific")}  # AK, HI: no campaign; held
 WEEKDAYS = {"0": False, "1": True, "2": True, "3": True, "4": True, "5": True, "6": False}  # "0" is Sunday
 FOOTER_MARK = "{{accountSignature}}"  # the inbox signature holds the address and the "no thanks" line
+NO_SEND = {"sam@capitalwebdesigners.airmailprimary.com"}  # Sam, 2026-12-02: never send campaigns from these inboxes
 
 
 def setting_key(kind: str, zone: str) -> str:
@@ -97,7 +98,7 @@ def campaigns(s: dict) -> dict:
 
 def guard(campaign_id: str, zone: str) -> str:
     """Before every push: tracking off, plain text, stop on reply, weekdays in business hours in the zone's time,
-    and a footer in every step. Fixes the settings; refuses to push when a step has no footer."""
+    no NO_SEND inboxes, and a footer in every step. Fixes the settings; refuses to push when a step has no footer."""
     c = call("GET", f"/campaigns/{campaign_id}")
     tz, start = ZONES[zone]
     for i, step in enumerate((c.get("sequences") or [{}])[0].get("steps") or [], 1):
@@ -107,6 +108,9 @@ def guard(campaign_id: str, zone: str) -> str:
                                    f"its {{{{body{i}}}}} (the inbox signature holds the address and opt-out line). Nothing pushed.")
     fix = {k: v for k, v in {"open_tracking": False, "link_tracking": False, "stop_on_reply": True, "text_only": True}.items()
            if c.get(k) is not v}
+    inboxes = c.get("email_list") or []
+    if any(e.lower() in NO_SEND for e in inboxes):
+        fix["email_list"] = [e for e in inboxes if e.lower() not in NO_SEND]
     sched = c.get("campaign_schedule") or {}
     ok = sched.get("schedules") and all(
         s.get("timezone") == tz and not any(s.get("days", {}).get(d) for d in ("0", "6"))
