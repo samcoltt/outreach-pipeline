@@ -4,8 +4,10 @@
     python -m pipeline stats   # read-only on Instantly's side; safe to run any time
 
 Each lead carries custom variables subject1, body1, body2, body3; the campaign's 3 steps are just
-{{subject1}} / {{body1}}, then {{body2}}, then {{body3}}. valid addresses go to the main campaign,
-catch_all to the low-volume one. Every push turns open and link tracking off on the campaign.
+{{subject1}} / {{body1}}, then {{body2}}, then {{body3}}, each followed by {{accountSignature}} (the footer).
+valid addresses go to a main campaign, catch_all to a low-volume one, one of each per US time zone (the contact's
+state picks it; see ZONES). Every push first checks each campaign (guard): tracking off, plain text, stop on reply,
+weekdays only in business hours in that zone, and a footer in every step.
 Docs: developer.instantly.ai (llms.txt lists every endpoint).
 """
 import html
@@ -67,16 +69,70 @@ def settings() -> dict:
     return {r["key"]: r["value"] for r in db.select("settings")}
 
 
+# One campaign per US time zone, so "9 to 4 on weekdays" is the recipient's own 9 to 4.
+# Instantly's time zone list has no America/New_York or America/Los_Angeles: these are its entries for each zone.
+ZONES = {"eastern": ("America/Detroit", "09:00"), "central": ("America/Chicago", "09:00"),
+         "mountain": ("America/Boise", "10:00"),    # 10: Arizona skips daylight time, so its summer 9 is Boise's 10
+         "pacific": ("America/Dawson", "10:00")}    # Instantly's "Pacific Time" entry; IANA Dawson is fixed UTC-7, so 10 is >= 9 am PT
+LATEST = "17:00"
+# ponytail: one zone per state (where most people live); split states (TX panhandle, west KY, FL panhandle) send an hour off.
+STATE_ZONE = {**dict.fromkeys("CT DE DC FL GA IN KY ME MD MA MI NH NJ NY NC OH PA RI SC VT VA WV".split(), "eastern"),
+              **dict.fromkeys("AL AR IL IA KS LA MN MS MO NE ND OK SD TN TX WI".split(), "central"),
+              **dict.fromkeys("AZ CO ID MT NM UT WY".split(), "mountain"),
+              **dict.fromkeys("CA NV OR WA".split(), "pacific")}  # AK, HI: no campaign; held
+WEEKDAYS = {"0": False, "1": True, "2": True, "3": True, "4": True, "5": True, "6": False}  # "0" is Sunday
+FOOTER_MARK = "{{accountSignature}}"  # the inbox signature holds the address and the "no thanks" line
+
+
+def setting_key(kind: str, zone: str) -> str:
+    """valid -> instantly_campaign_main, catch_all -> instantly_campaign_catchall; zones other than central get a suffix."""
+    return f"instantly_campaign_{'main' if kind == 'valid' else 'catchall'}" + ("" if zone == "central" else f"_{zone}")
+
+
 def campaigns(s: dict) -> dict:
-    return {k: v.strip() for k, v in {"valid": s.get("instantly_campaign_main") or "",
-                                      "catch_all": s.get("instantly_campaign_catchall") or ""}.items() if v.strip()}
+    """{(kind, zone): campaign id} for every campaign set on the Settings page."""
+    out = {(k, z): (s.get(setting_key(k, z)) or "").strip() for k in ("valid", "catch_all") for z in ZONES}
+    return {k: v for k, v in out.items() if v}
 
 
-def tracking_off(campaign_id: str) -> str:
+def guard(campaign_id: str, zone: str) -> str:
+    """Before every push: tracking off, plain text, stop on reply, weekdays in business hours in the zone's time,
+    and a footer in every step. Fixes the settings; refuses to push when a step has no footer."""
     c = call("GET", f"/campaigns/{campaign_id}")
-    if c.get("open_tracking") or c.get("link_tracking"):
-        call("PATCH", f"/campaigns/{campaign_id}", json={"open_tracking": False, "link_tracking": False})
+    tz, start = ZONES[zone]
+    for i, step in enumerate((c.get("sequences") or [{}])[0].get("steps") or [], 1):
+        for v in step.get("variants") or []:
+            if FOOTER_MARK not in (v.get("body") or "") and "email you again" not in (v.get("body") or ""):
+                raise RuntimeError(f"Instantly campaign '{c.get('name')}' step {i} has no footer: add {FOOTER_MARK} under "
+                                   f"its {{{{body{i}}}}} (the inbox signature holds the address and opt-out line). Nothing pushed.")
+    fix = {k: v for k, v in {"open_tracking": False, "link_tracking": False, "stop_on_reply": True, "text_only": True}.items()
+           if c.get(k) is not v}
+    sched = c.get("campaign_schedule") or {}
+    ok = sched.get("schedules") and all(
+        s.get("timezone") == tz and not any(s.get("days", {}).get(d) for d in ("0", "6"))
+        and start <= s.get("timing", {}).get("from", "") < s.get("timing", {}).get("to", "") <= LATEST
+        for s in sched["schedules"])
+    if not ok:
+        fix["campaign_schedule"] = {**{k: v for k, v in sched.items() if k in ("start_date", "end_date") and v},
+                                    "schedules": [{"name": "Weekdays", "timing": {"from": start, "to": "16:00"},
+                                                   "days": WEEKDAYS, "timezone": tz}]}
+    if fix:
+        call("PATCH", f"/campaigns/{campaign_id}", json=fix)
     return c.get("name", campaign_id)
+
+
+def copy_campaign(src_id: str, kind: str, zone: str) -> str:
+    """Make a zone's campaign from the central one (same steps and limits), save its id in Settings. Run once per zone.
+    It starts with no inboxes and paused: attach the sending inboxes and start it in Instantly."""
+    c = call("GET", f"/campaigns/{src_id}")
+    tz, start = ZONES[zone]
+    body = {k: c[k] for k in ("sequences", "daily_limit", "stop_on_auto_reply", "text_only") if c.get(k) is not None}
+    new = call("POST", "/campaigns", json={**body, "name": f"{c['name']} - {zone.title()}", "open_tracking": False,
+                                           "link_tracking": False, "stop_on_reply": True,
+                                           "campaign_schedule": {"schedules": [{"name": "Weekdays", "timing": {"from": start, "to": "16:00"},
+                                                                                "days": WEEKDAYS, "timezone": tz}]}})
+    db.set_setting(setting_key(kind, zone), new["id"])
+    return new["id"]
 
 
 def blocked() -> tuple[set, set]:
@@ -115,7 +171,7 @@ def push() -> str:
     run_id = log_run("push")
     n = {"pushed": 0, "blocked": 0, "stale": 0, "no_campaign": 0, "incomplete": 0, "duplicate": 0, "held_wa": 0}
     try:
-        names = {k: tracking_off(v) for k, v in camp.items()}
+        names = {k: guard(v, k[1]) for k, v in camp.items()}
         bl_emails, bl_domains = blocked()
         stale = datetime.now(timezone.utc) - timedelta(days=STALE_DAYS)
         todo = db.all_rows(db.client().table("contacts").select("*").eq("status", "approved")
@@ -134,8 +190,9 @@ def push() -> str:
             if not c["verified_at"] or datetime.fromisoformat(c["verified_at"]) < stale:
                 n["stale"] += 1  # the verify job re-checks it; it goes out on a later push
                 continue
-            if c["verify_status"] not in camp:
-                n["no_campaign"] += 1
+            where = (c["verify_status"], STATE_ZONE.get(c["state"] or ""))
+            if where not in camp:
+                n["no_campaign"] += 1  # no campaign for this address type in this time zone: waits until one is set
                 continue
             seq = {e["step"]: e for e in db.client().table("emails").select("*").eq("contact_id", c["id"])
                    .eq("review_status", "approved").is_("instantly_lead_id", "null").execute().data}
@@ -143,7 +200,7 @@ def push() -> str:
                 n["incomplete"] += 1
                 continue
             lead = call("POST", "/leads", json={
-                "campaign": camp[c["verify_status"]], "email": email, "first_name": c["first_name"],
+                "campaign": camp[where], "email": email, "first_name": c["first_name"],
                 "last_name": c["full_name"].split()[-1], "company_name": c["jurisdiction"], "skip_if_in_workspace": True,
                 "custom_variables": {"subject1": seq[1]["subject"], "body1": to_html(seq[1]["body"]),
                                      "body2": to_html(seq[2]["body"]), "body3": to_html(seq[3]["body"])}})
@@ -155,7 +212,7 @@ def push() -> str:
             db.update("contacts", {"status": "in_instantly"}, id=c["id"])
             n["pushed"] += 1
         summary = (f"{n['pushed']} pushed to {', '.join(names.values())}; {n['blocked']} blocked, {n['stale']} need "
-                   f"re-verifying, {n['no_campaign']} catch_all with no campaign, {n['incomplete']} incomplete, "
+                   f"re-verifying, {n['no_campaign']} with no campaign for their time zone, {n['incomplete']} incomplete, "
                    f"{n['duplicate']} already in Instantly, {n['held_wa']} Washington held (send_washington is off)")
         finish(run_id, True, summary)
         return summary
