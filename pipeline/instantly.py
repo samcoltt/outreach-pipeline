@@ -82,6 +82,8 @@ STATE_ZONE = {**dict.fromkeys("CT DE DC FL GA IN KY ME MD MA MI NH NJ NY NC OH P
               **dict.fromkeys("CA NV OR WA".split(), "pacific")}  # AK, HI: no campaign; held
 WEEKDAYS = {"0": False, "1": True, "2": True, "3": True, "4": True, "5": True, "6": False}  # "0" is Sunday
 FOOTER_MARK = "{{accountSignature}}"  # the inbox signature holds the address and the "no thanks" line
+# Writing step bodies over the API: wrap each line in its own <div> ("<div>{{body1}}</div><div><br></div><div>{{accountSignature}}</div>").
+# Instantly drops bare text that sits next to tags, so "{{body1}}<br><br>{{accountSignature}}" saves as just "<br /><br />".
 NO_SEND = {"sam@capitalwebdesigners.airmailprimary.com"}  # Sam, 2026-12-02: never send campaigns from these inboxes
 
 
