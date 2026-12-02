@@ -21,7 +21,8 @@ from pipeline.sources import now
 
 API = "https://api.instantly.ai/api/v2"
 STALE_DAYS = 30
-STOP = re.compile(r"^\W*(stop|unsubscribe|remove me|take me off)\b", re.I)  # our footer says: reply "stop"
+STOP = re.compile(r"^\W*(stop|unsubscribe|remove me|take me off)\b", re.I | re.M)
+DECLINE = re.compile(r"^\W*(no,?\s+thanks?|no,?\s+thank\s+you|not\s+interested)\b", re.I | re.M)  # footer: reply "no thanks"
 RANK = {"in_instantly": 0, "replied": 1, "lost": 1.5, "interested": 2, "won": 3}  # status only moves up, except to lost
 _http: httpx.Client | None = None
 
@@ -175,6 +176,15 @@ def set_status(c: dict, target: str):
         c["status"] = target
 
 
+def opt_out(text: str) -> str | None:
+    """"unsubscribe" (stop / unsubscribe / remove me), "declined" (no thanks / not interested), or None.
+    Both mean never email again (the footer promises it); only "unsubscribe" counts toward the kill switch.
+    Only their new words count: the quoted email below a reply carries our own footer."""
+    from pipeline.inbound import strip_quoted
+    fresh = "\n".join(ln for ln in strip_quoted(text).splitlines() if "email you again" not in ln)
+    return "unsubscribe" if STOP.search(fresh) else "declined" if DECLINE.search(fresh) else None
+
+
 def unsubscribe(c: dict, why: str):
     db.upsert("do_not_contact", {"email": c["email"].lower(), "reason": why}, on_conflict="email")
     try:
@@ -244,9 +254,12 @@ def stats() -> str:
                         if event(c, "reply", f"instantly:{c['id']}:reply", m.get("timestamp_email"),  # one per person
                                  raw={"id": m["id"], "preview": (m.get("content_preview") or "")[:500]}):
                             set_status(c, "replied")
-                        if STOP.search(m.get("content_preview") or (m.get("body") or {}).get("text") or ""):
+                        out = opt_out((m.get("body") or {}).get("text") or m.get("content_preview") or "")
+                        if out == "unsubscribe":
                             if event(c, "unsubscribe", f"instantly:{c['id']}:unsubscribe", m.get("timestamp_email")):
                                 unsubscribe(c, "replied stop")
+                        elif out == "declined" and c.get("status") != "do_not_contact":
+                            unsubscribe(c, "replied no thanks")
 
             # Lead status: bounces, unsubscribes, interest.
             for lead in pages("POST", "/leads/list", {"campaign": cid}):
@@ -266,7 +279,9 @@ def stats() -> str:
                 elif interest == 4:
                     event(c, "won", f"instantly:{lid}:won", lead.get("timestamp_last_interest_change"))
                     set_status(c, "won")
-                elif interest in (-1, -2, -3):
+                elif interest == -1 and c.get("status") != "do_not_contact":
+                    unsubscribe(c, "marked not interested in Instantly")  # the footer promises no more email
+                elif interest in (-2, -3):
                     set_status(c, "lost")
         db.set_setting("instantly_stats_since", (started - timedelta(days=1)).isoformat())  # overlap; ids dedupe
         summary = "new events: " + ", ".join(f"{v} {k}" for k, v in new.items())

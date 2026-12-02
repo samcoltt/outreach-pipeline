@@ -144,7 +144,7 @@ def samples() -> tuple[str, str, str]:
     replied = {e["contact_id"] for e in ev if e["type"] == "reply"}
     silent = [e["contact_id"] for e in ev if e["type"] == "sent" and e["contact_id"] not in replied][-200:]
 
-    sig = "\n\n" + setting("sender_name", "Sam") + "\nCapital Web Designs"
+    sig = "\n\n" + setting("sender_name", "Sam") + "\nFounder, Capital Web Designs"  # writer.TITLE
 
     def firsts(ids, n):
         if not ids:

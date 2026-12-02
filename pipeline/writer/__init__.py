@@ -30,7 +30,9 @@ from pipeline.sources import now
 
 PROMPT = Template((Path(__file__).parent / "prompt.md").read_text(encoding="utf-8"))
 WORD_LIMITS = {1: 120, 2: 80, 3: 80}
-OPT_OUT = "If you'd rather not hear from me, reply \"stop\" and I won't email you again."
+TITLE = "Founder, Capital Web Designs"
+TAGLINE = "Websites for local candidates and officeholders"
+OPT_OUT = "Not interested? Reply \"no thanks\" and I won't email you again."  # instantly.opt_out() acts on those replies
 SITE = "capitalwebdesigners.com"
 HUMANIZE = ("\n\nBefore you answer, run the humanizer:humanizer skill on your draft (the subject and all three emails) "
             "and apply its edits, while still following every rule above. Then output only the JSON.")
@@ -200,7 +202,7 @@ def fill(seq: dict, first: str) -> dict:
 
 
 def signature(settings: dict) -> str:
-    return f"{settings['sender_name']}\nCapital Web Designs\n{SITE}\n\n{settings['footer_address']}\n{OPT_OUT}"
+    return f"{settings['sender_name']}\n{TITLE}\n{TAGLINE}\n{SITE}\n\nCapital Web Designs · {settings['footer_address']}\n{OPT_OUT}"
 
 
 # ---------- automated checks ----------
@@ -222,7 +224,7 @@ def proper_nouns(text: str) -> set[str]:
 def check_email(step: int, subject: str, body: str, allowed: str, settings: dict, humanized: bool) -> dict:
     problems = []
     sig = "\n" + signature(settings)
-    main, _, tail = body.partition("\n" + settings["sender_name"] + "\nCapital Web Designs")
+    main, _, tail = body.partition("\n" + settings["sender_name"] + "\n" + TITLE)
     if sig.strip() not in body:
         problems.append("signature, footer address or opt-out line missing or changed")
     words = len(main.split())

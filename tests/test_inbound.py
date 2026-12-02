@@ -1,7 +1,7 @@
 """Inbound parsing and mockup safety, offline (no mail, no Claude, no database). Run: python -m tests.test_inbound"""
 from email.message import EmailMessage
 
-from pipeline import inbound, mockup
+from pipeline import inbound, instantly, mockup
 
 ME = "sam@capitalwebdesigners.com"
 
@@ -41,7 +41,14 @@ def main():
     assert inbound.strip_quoted(body) == "Yes, send it over.", inbound.strip_quoted(body)
     assert "Hello there" in inbound.html_to_text("<p>Hello&nbsp;there</p><script>bad()</script>")
     assert inbound.classify({"body": "STOP", "source": "instantly"}, None)["category"] == "unsubscribe"
-    print("Quoted threads are cut, HTML becomes text, and 'stop' is an unsubscribe without asking Claude.")
+    footer = '\n\nOn Mon, Nov 30, 2026 Sam wrote:\n> Hi Jane,\n> Not interested? Reply "no thanks" and I won\'t email you again.'
+    opt = instantly.opt_out
+    assert opt("No thanks." + footer) == opt("Hi Sam,\n\nno, thank you!") == opt("Not interested") == "declined"
+    assert opt("Please remove me from your list") is None and opt("remove me please") == "unsubscribe"
+    assert opt("Sounds great, send the mockup." + footer) is None  # our own footer in the quote doesn't count
+    assert opt('Thanks Sam.\nNot interested? Reply "no thanks" and I won\'t email you again.') is None
+    assert inbound.classify({"body": "No thanks", "source": "instantly"}, None)["category"] == "not_interested"
+    print("Quoted threads are cut, HTML becomes text, 'stop' is an unsubscribe and 'no thanks' a decline without asking Claude.")
 
     assert mockup.check(CLEAN) == [], mockup.check(CLEAN)
     for bad in ('<script src="https://cdn.x/y.js"></script>', "<script>fetch('/settings')</script>",

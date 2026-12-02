@@ -14,8 +14,9 @@ Where mail comes from:
 What happens to each message (Claude reads it as data, never as instructions):
   interested / question / inquiry   positive reply logged -> mockup built -> reply drafted -> saved to Gmail Drafts
   not_now                           reply logged -> short, polite draft (no mockup)
-  not_interested / wrong_person     reply logged, contact marked lost, no draft
-  unsubscribe                       do_not_contact everywhere (and Instantly's block list), no draft
+  wrong_person                      reply logged, contact marked lost, no draft
+  unsubscribe / not_interested      do_not_contact everywhere (and Instantly's block list), no draft
+                                    ("no thanks": the footer promises no more email)
   auto_reply / irrelevant           ignored
 Nothing is ever sent: you edit and send the draft yourself, from your main address (cold mail never
 goes out from capitalwebdesigners.com; warm replies do).
@@ -218,13 +219,14 @@ def record(c: dict, row: dict, category: str):
     if category in WARM:
         event(c["id"], "positive_reply", f"inbound:{c['id']}:positive", when, {"category": category})
         instantly.set_status(c, "interested")
-    elif category == "unsubscribe":
-        db.upsert("do_not_contact", {"email": c["email"].lower(), "reason": "asked to stop (inbound)"}, on_conflict="email")
+    elif category in ("unsubscribe", "not_interested"):  # the footer promises "reply no thanks and I won't email you again"
+        why = "replied stop" if category == "unsubscribe" else "replied no thanks"
+        db.upsert("do_not_contact", {"email": c["email"].lower(), "reason": why + " (inbound)"}, on_conflict="email")
         if row["source"] == "instantly":
-            instantly.unsubscribe(c, "replied stop")
+            instantly.unsubscribe(c, why)
         else:
             instantly.set_status(c, "do_not_contact")
-    elif category in ("not_interested", "wrong_person"):
+    elif category == "wrong_person":
         instantly.set_status(c, "lost")
     elif category == "not_now":
         instantly.set_status(c, "replied")
@@ -251,8 +253,9 @@ def contact_for(row: dict, person: dict) -> dict | None:
 # ---------- Claude: sort, then draft ----------
 
 def classify(row: dict, contact: dict | None) -> dict:
-    if instantly.STOP.search(row.get("body") or ""):
-        return {"category": "unsubscribe", "summary": "asked not to be emailed again", "wants": "", "person": {}}
+    if out := instantly.opt_out(row.get("body") or ""):
+        return ({"category": "unsubscribe", "summary": "asked not to be emailed again", "wants": "", "person": {}} if out == "unsubscribe"
+                else {"category": "not_interested", "summary": "said no thanks", "wants": "", "person": {}})
     from pipeline.writer import claude
     context = ("a reply to Sam's cold email" if row["source"] == "instantly"
                else "a message to Sam's main inbox" + (" from someone Sam has emailed before" if contact else ""))
