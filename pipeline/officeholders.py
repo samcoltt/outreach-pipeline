@@ -1,6 +1,6 @@
 """Current officeholders: certified winners of 2023-2025 elections, emails from the official candidate lists.
 
-    python -m pipeline officeholders            # NC, WA, VA, LA
+    python -m pipeline officeholders            # NC, WA, VA, LA, MD, FL
     python -m pipeline officeholders --state NC
 
 A person is saved only when (1) the state's official candidate list has their personal or campaign email
@@ -443,6 +443,165 @@ def la() -> list[dict]:
     return out
 
 
+# ---------- Maryland: SBE candidate CSVs (Email column) + SBE official results pages (winner check marks) ----------
+# Local offices are on each county's results page; legislators on the per-district pages. Results pages say
+# "Unofficial ..." until the state certifies; those are skipped, so the 2026 general loads on the first run after.
+
+MD = "https://elections.maryland.gov/elections/"
+MD_ELECTIONS = [  # (election day, folder candidates, folder of the year once archived, candidate CSVs, results prefix)
+    (date(2024, 11, 5), ["archive/2024/"], ["General_candidates/gen_cand_lists_2024_1_by_county_ALL.csv",
+                                            "General_candidates/gen_cand_lists_2024_1_ALL.csv"], "General_Results/gen_results_2024"),
+    (date(2026, 11, 3), ["2026/", "archive/2026/"], ["general_candidates/2026_GG_all_counties_candidatelist.csv",
+                                                     "general_candidates/2026_GG_statewide_candidatelist.csv"], "general_results/gen_results_2026"),
+]
+MD_SKIP = re.compile(r"judge of the circuit|justice|appellate|congress|united states|u\.s\.|governor|attorney general|question", re.I)
+
+
+def md_key(name: str) -> tuple[str, str]:
+    """(first word, last word) without suffixes, so 'Creade Brodie, Jr.' matches first 'Creade' + last 'Brodie, Jr.'."""
+    words = [w for w in norm(name).split() if w not in ("jr", "sr", "ii", "iii", "iv")]
+    return (words[0], words[-1]) if words else ("", "")
+
+
+def md_page(url: str) -> list[tuple]:
+    """[(office, seats, votes per seat, {winner key})] from one SBE results page; [] if it isn't official yet."""
+    soup = BeautifulSoup(get(url).text, "html.parser")
+    if "Unofficial" in soup.get_text(" ", strip=True)[:3000]:
+        return []
+    out = []
+    for h2 in soup.find_all("h2"):
+        title, subs = h2.get_text(" ", strip=True), []
+        if MD_SKIP.search(title):
+            continue
+        for el in h2.find_next_siblings():  # one office can hold several districts: a heading + table each
+            if el.name == "h2":
+                break
+            if el.name in ("h3", "h4"):
+                subs.append(el.get_text(" ", strip=True))
+            table = el if el.name == "table" else el.find("table")
+            if not table:
+                continue
+            sub, subs = " ".join(subs), []
+            seats = int(m[1]) if (m := re.search(r"vote for up to (\d+)", sub, re.I)) else 1
+            office = f"{title}, {m[1].title()} {m[2]}" if (m := re.search(r"\b(district|circuit) (\w+)", sub, re.I)) else title
+            won, total = set(), 0
+            for tr in table.find_all("tr"):
+                cells = [td.get_text(" ", strip=True) for td in tr.find_all("td")]
+                if cells and cells[0] == "Totals":
+                    total = int(re.sub(r"\D", "", cells[-2]) or 0)
+                elif tr.find("img", alt=re.compile("winner", re.I)):
+                    won.add(md_key(cells[0]))
+            out.append((office, seats, total // seats, won))
+    return out
+
+
+def md() -> list[dict]:
+    out = []
+    for day, folders, lists, prefix in MD_ELECTIONS:
+        base = next((MD + f for f in folders if _exists(MD + f + lists[0])), None)
+        if not base:
+            print(f"MD {day}: candidate lists not found, skipped")
+            continue
+        index = BeautifulSoup(get(base + prefix.rsplit("/", 1)[0] + "/index.html").text, "html.parser")
+        stem = prefix.rsplit("/", 1)[1]
+        pages = {a.get_text(" ", strip=True): base + prefix.rsplit("/", 1)[0] + "/" + a["href"] for a in index.find_all("a", href=True)
+                 if re.fullmatch(rf"{stem}_(by_county_\d+|[56]_\d+)\.html", a["href"])}
+        won: dict[tuple, list] = {}  # (place or "", winner key) -> [(office, votes per seat, page)]
+        for label, url in pages.items():
+            county = label if "by_county" in url else ""
+            for office, seats, votes, people in md_page(url):
+                for k in people:
+                    won.setdefault((county if not re.match("state senator|house of delegates", office, re.I) else "", k), []).append((office, votes, url))
+        if not won:
+            print(f"MD {day}: results not official yet (or no winners marked), skipped")
+            continue
+        for name in lists:
+            url = base + name
+            data = get(url).content
+            cache_raw("officeholders_md", url.rsplit("/", 1)[1], data)
+            for r in csv.DictReader(io.StringIO(data.decode("utf-8-sig", "replace"))):
+                office, place = (r.get("Office Name") or "").strip(), (r.get("Contest Run By District Name and Number") or "").strip()
+                if not office or MD_SKIP.search(office) or r.get("Candidate Status", "Active") != "Active":
+                    continue
+                full = tidy_name(f'{r["Candidate First Name and Middle Name"]} {r["Candidate Ballot Last Name and Suffix"]}')
+                k = md_key(full)
+                state_seat = bool(re.match("state senator|house of delegates", office, re.I))
+                # "Contest Run By" is a county, a council district or a town, so match on name + office in every
+                # county; when two counties have a same-named winner, the one named in their residence wins.
+                where = f'{r.get("Candidate Residential Jurisdiction", "")} {place}'.lower()
+                found = [(cty, h) for (cty, key), hs in won.items() if key == k and (cty == "") == state_seat
+                         for h in hs if h[0].lower().startswith(office.lower())]
+                if len({cty for cty, _ in found}) > 1:
+                    found = [(cty, h) for cty, h in found if cty.lower().replace(" county", "") in where]
+                if not found:
+                    continue
+                county, hits = found[0][0], [found[0][1]]
+                won_office, votes, result_url = hits[0]
+                judge = "judge" in office.lower() and "orphans" not in office.lower()
+                c = holder(full_name=full, office=won_office, jurisdiction="Maryland" if state_seat else county, state="MD",
+                           email=r.get("Email"), phone=r.get("Public Phone"), list_url=url, won=day,
+                           years=None if judge else 4, votes=votes or None, result_url=result_url, website=r.get("Website"))
+                if c:
+                    out.append(c)
+    return out
+
+
+def _exists(url: str) -> bool:
+    try:
+        get(url)
+        return True
+    except httpx.HTTPStatusError:
+        return False
+
+
+# ---------- Florida: Division of Elections candidate extract (status "Elected"), state offices only ----------
+# The extract also lists ~1,800 elected local officials per cycle, but with no emails: those live on each county
+# Supervisor of Elections site (VoterFocus counties were down for maintenance; Hillsborough and Pinellas block bots).
+
+FL_EXTRACT = "https://dos.elections.myflorida.com/candidates/extractCanList.asp"
+FL_SKIP = re.compile(r"judge|justice|retention|united states|president|congress", re.I)
+
+
+def fl_years(office: str, special: bool) -> int | None:
+    if special:
+        return None  # finishing someone else's term
+    return 2 if "representative" in office.lower() else 4
+
+
+def fl() -> list[dict]:
+    menu = BeautifulSoup(get("https://dos.elections.myflorida.com/candidates/downloadcanlist.asp").text, "html.parser")
+    ids = [o["value"] for o in menu.select("select[name=elecID] option") if o.get("value", "")[:4] in ("2024", "2025", "2026")]
+    files = {}
+    for eid in ids:  # every status, so an email shared with losing candidates is seen too
+        r = get(FL_EXTRACT, params={"elecID": eid, "office": "All", "status": "All", "cantype": "STA", "FormSubmit": "Download Candidate List"})
+        cache_raw("officeholders_fl", f"{eid}.txt", r.content)
+        files[eid] = list(csv.DictReader(io.StringIO(r.content.decode("cp1252", "replace")), delimiter="\t"))
+    # A consultant's or treasurer's address listed for several candidates isn't the officeholder's: skip it.
+    people: dict[str, set] = {}
+    for x in (x for rows in files.values() for x in rows):
+        people.setdefault((x.get("Email") or "").strip().lower(), set()).add(x.get("AcctNum"))
+    out = []
+    for eid, rows in files.items():
+        day = date(int(eid[:4]), int(eid[4:6]), int(eid[6:8]))
+        for x in rows:
+            office = (x.get("OfficeDesc") or "").strip()
+            if len(people.get((x.get("Email") or "").strip().lower(), ())) > 1:
+                continue
+            if x.get("StatusDesc") != "Elected" or not office or FL_SKIP.search(office):
+                continue
+            seat_no = (x.get("Juris1num") or "").strip().lstrip("0")
+            title = f"{office}, District {seat_no}" if seat_no and re.search("senator|representative", office, re.I) else \
+                f"{office}, Circuit {seat_no}" if seat_no and re.search("state attorney|public defender", office, re.I) else office
+            full = tidy_name(" ".join(p for p in (x["NameFirst"], x["NameLast"]) if p))
+            c = holder(full_name=full, office=title, jurisdiction="Florida", state="FL", email=x.get("Email"), phone=x.get("Phone"),
+                       list_url=f"{FL_EXTRACT}?elecID={eid}&status=ELE&cantype=STA", won=day,
+                       years=fl_years(office, not eid.endswith("GEN")), votes=None,
+                       result_url=f"https://dos.elections.myflorida.com/candidates/CanList.asp?elecid={eid}")
+            if c:
+                out.append(c)
+    return out
+
+
 # ---------- the run ----------
 
 STATES = {
@@ -454,6 +613,12 @@ STATES = {
            "Emails from ELECT candidate lists; winners from ENR 'Election Winners' (2025) and ELECT's historical database, verified contests only (2023-24)."),
     "LA": (la, "Louisiana SOS: certified winners 2023-2025", "https://voterportal.sos.la.gov/graphical",
            "Winners = 'Elected' in official SOS results. Unopposed winners have no vote count and are left out."),
+    "MD": (md, "Maryland SBE: certified winners 2024-2026", "https://elections.maryland.gov/elections/",
+           "Emails from SBE candidate CSVs; winners from SBE official results pages (unofficial pages skipped). "
+           "Circuit/appellate judges left out. No commercial-use limits found. Mailing addresses are not stored."),
+    "FL": (fl, "Florida DOE: elected state officials 2024-2026", "https://dos.elections.myflorida.com/candidates/",
+           "Status 'Elected' in the Division of Elections candidate extract (state offices only: legislature, state attorneys, "
+           "public defenders, cabinet; judges left out). Local officials have no emails there. No commercial-use limits found."),
 }
 
 

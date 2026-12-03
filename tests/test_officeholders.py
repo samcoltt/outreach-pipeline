@@ -68,6 +68,30 @@ def main():
     for ok in ("Whether it's a new site or a better one, I can help.", "Techno sites are fun.", "Know someone who needs one?"):
         assert not writer.NO_SITE.search(ok), ok
     assert "Has a campaign website" not in f and "Has a personal or campaign website" not in f
+    # Maryland: both results-page layouts (2024: no tbody, h4 "Vote for"; 2026: tbody, h3 district), several districts per office
+    row = lambda name, won="": f'<tr><td><div>{name}{won}</div></td><td>D</td><td>1</td><td>5</td><td>x</td></tr>'
+    check = '<img alt="Winner Selected" src="check.gif"/>'
+    page = (f'<h1>Official 2024 Results</h1><h2>Member of the City Council</h2><h3>District 1</h3><h4>Vote for 1</h4>'
+            f'<div><table>{row("Mark Parker", check)}{row("Al Smith")}<tr><td>Totals</td><td></td><td>2</td><td>10</td><td>x</td></tr></table></div>'
+            f'<h3>District 2</h3><div><table><tbody>{row("Creade Brodie, Jr.", check)}</tbody></table></div>'
+            f'<h2>Board of Education</h2><h4>Vote for up to 2</h4><div><table>{row("A B", check)}{row("C D", check)}</table></div>'
+            f'<h2>U.S. Senator</h2><div><table>{row("Fed Eral", check)}</table></div>')
+    real = o.get
+    o.get = lambda url, **kw: type("R", (), {"text": page})()
+    try:
+        races = o.md_page("x")
+        assert [(r[0], r[1], r[3]) for r in races] == [
+            ("Member of the City Council, District 1", 1, {("mark", "parker")}),
+            ("Member of the City Council, District 2", 1, {("creade", "brodie")}),
+            ("Board of Education", 2, {("a", "b"), ("c", "d")})], races
+        assert races[0][2] == 10
+        o.get = lambda url, **kw: type("R", (), {"text": "<h1>Unofficial 2026 Results</h1>" + page})()
+        assert o.md_page("x") == [], "unofficial results must be skipped"
+    finally:
+        o.get = real
+    assert o.md_key("Creade Brodie, Jr.") == o.md_key("Creade Brodie Jr") == ("creade", "brodie")
+    assert o.fl_years("State Representative", False) == 2 and o.fl_years("State Senator", False) == 4 and o.fl_years("State Senator", True) is None
+    print("Maryland pages: winners per district, seats, totals; unofficial pages skipped. Florida term lengths.")
     print("officeholders: all checks pass")
 
 

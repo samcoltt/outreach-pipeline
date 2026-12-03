@@ -3,7 +3,7 @@ import argparse
 
 JOBS = {
     "scrape": "Pull candidates and officials from public sources",
-    "officeholders": "Load current officeholders: certified 2023-2025 winners with a list email (NC, WA, VA, LA)",
+    "officeholders": "Load current officeholders: certified winners with a list email (NC, WA, VA, LA, MD, FL)",
     "records": "Find emails in public records for candidates with no site (reads handwriting locally with Claude)",
     "verify": "Check email addresses (MX + Reacher or MillionVerifier); obeys verify_enabled and verify_now",
     "enrich": "Website check (OFF unless website_check_enabled = true; kept for later)",
@@ -23,7 +23,7 @@ def main():
     for name, help_text in JOBS.items():
         sub.add_parser(name, help=help_text)
     sub.choices["scrape"].add_argument("--source", help="one source module, e.g. openstates (default: all)")
-    sub.choices["officeholders"].add_argument("--state", help="NC, WA, VA or LA (default: all)")
+    sub.choices["officeholders"].add_argument("--state", help="NC, WA, VA, LA, MD or FL (default: all)")
     sub.choices["enrich"].add_argument("--limit", type=int, default=30, help="max searches this run (default 30, ~999 a month)")
     w = sub.choices["write"]
     w.add_argument("--limit", type=int, help="max sequences this run (default: what's left of daily_draft_limit)")

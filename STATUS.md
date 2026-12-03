@@ -2,6 +2,21 @@
 
 Newest entry first. Updated at the end of every session.
 
+## 2026-12-03: Instantly ready, first 25 drafts, Maryland + Florida officeholders
+
+**Built or changed**
+- Footer lives only in Instantly (`{{accountSignature}}` under each `{{bodyN}}`); drafts carry none. "No thanks" / "not interested" replies and Instantly's Not Interested label go to do_not_contact (only stop-type replies count as unsubscribes).
+- One Instantly campaign per time zone (state picks it); Central = the original two, Eastern pair created. Pre-push guard: tracking off, plain text, stop on reply, weekdays 9-4 in the zone, footer in every step, never the airmailprimary inbox. Migration 017.
+- `db/state_priority.csv` ranks every state for officeholder scraping (CLAUDE.md: take the top `todo`).
+- Officeholders: **MD** 85 (2024 winners: Baltimore City, Hagerstown, Cumberland, boards of education); **FL** 39 (state offices only). Free checks run.
+- First 25 drafts written (all passed checks), waiting on the Drafts page.
+
+**Open**
+- MD 2026 general winners (~354 local + legislators, emails in the SBE CSV) load on the first `python -m pipeline officeholders --state MD` after the results pages say Official (mid-December).
+- FL local officials (~1,800 elected per cycle) have no emails in the state file; county sites: VoterFocus down for maintenance, Hillsborough and Pinellas block bots.
+- 37 FL offices (legislators, state attorneys, special districts) need a tier on Settings.
+- Pacific/Mountain Instantly campaigns not created (WA held; no Mountain contacts).
+
 ## 2026-11-30 (night): personal vs generic test, self-updating writer, inbound mockups + drafts
 
 **Built or changed**
