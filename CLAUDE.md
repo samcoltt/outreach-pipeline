@@ -104,6 +104,7 @@ Variant stats (sends, replies, positive replies, unsubscribes, bounces) are comp
 - Respect robots.txt. Make at most 1 request every 2 seconds per host. Use a generic User-Agent that includes the capitalwebdesigners.com contact page URL. Cache the raw files you download.
 - Use public pages only. Don't scrape behind logins, and don't scrape voter files.
 - Record any terms-of-use limits on commercial use of a state's election data in `sources.notes`, and tell Sam.
+- **Which state next (officeholders):** `db/state_priority.csv` ranks every state. In a scraping session, take the lowest-ranked `todo` state, do its `check_first` (do certified results and emails exist, and may we use them?), then build it. Set its `status` to `done` once loaded, or `blocked` with the reason in `why`, and move to the next. Scores: market and buy are 1-5 judgment calls; data is 5 = official list with emails confirmed, 3 = unknown, 1 = no public emails; score = market + buy + 2 x data. Re-rank when a check changes a state's data score.
 
 **Code:**
 - Secrets never go in code or git. `.env` is gitignored; `.env.example` lists the variable names.

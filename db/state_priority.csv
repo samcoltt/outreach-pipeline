@@ -1,0 +1,52 @@
+rank,state,status,market,buy,data,score,data_source,why,check_first
+,NC,done,,,,,NCSBE candidate CSVs + canvassed results,Officeholders loaded (certified 2023-2025 winners),
+,VA,done,,,,,ELECT candidate XLSX + ENR winners,Officeholders loaded (2023-2025),
+,LA,done,,,,,SOS parish exports + official results,Officeholders loaded (2023-2025; unopposed winners left out),
+,WA,done,,,,,VoteWA county exports + SOS results,Officeholders loaded; sending held (send_washington off),
+1,FL,todo,5,5,4,18,County Supervisor of Elections candidate pages (67 counties),"Biggest buying market: large counties, cities and school boards, partisan and well-funded races","Which large counties (Miami-Dade, Broward, Palm Beach, Hillsborough, Orange, Duval, Pinellas) list candidate emails and certified results; VoterFocus counties share one format"
+2,MD,todo,3,4,5,17,State Board of Elections candidate CSV (Email and Website columns),"Wealthy suburbs, competitive county and school board races; 2026 CSV has emails for 1537 of 1721 rows","Download the 2026 general candidate CSV and the certified 2026 results; Nov 2026 winners are fresh officeholders"
+3,GA,todo,4,4,3,14,County qualifying lists + SOS results,"Large metro counties and cities (Atlanta suburbs), partisan local races",Whether county qualifying lists or the SOS candidate list carry emails
+4,TX,todo,5,5,2,14,City/county filings; scanned ballot applications (optional public email),"Huge market (cities, ISDs, counties); state legislators already loaded via Open States",Which big counties/cities post candidate lists with emails; reuse the Fort Worth ballot-application reader
+5,AZ,todo,3,4,3,13,County recorder/elections candidate lists,Fast-growing cities and partisan county races,Maricopa and Pima candidate lists: emails present?
+6,CO,todo,3,4,3,13,County clerks + TRACER filings,"Denver metro cities, county commissions, school boards",TRACER candidate/committee records: is a contact email public and allowed?
+7,MN,todo,4,3,3,13,SOS candidate filing site (candidates.sos.mn.gov),Many cities and school boards; one statewide filing system,Does the filing download include email?
+8,CA,todo,5,4,2,13,County registrars (no statewide email list),Largest population and budgets but most local races moved to even years,Which large counties publish candidate emails (LA County does not); start with mid-size counties
+9,OR,todo,3,3,3,12,ORESTAR candidate filings,"Cities, counties and special districts; one statewide filing system",Is the filer email public in ORESTAR exports?
+10,SC,todo,3,3,3,12,VREMS candidate search,Growing suburbs; municipal elections now April or November of odd years,Does the VREMS candidate search show emails? Bulk export?
+11,OK,todo,3,2,3,11,County election boards + state candidate lists,School boards and municipalities; statewide candidate pages exist,Do the state candidate lists include email?
+12,MI,todo,4,3,2,11,County clerks (no statewide email list),Many cities and townships; partisan county races,Which county clerks post candidate lists with emails
+13,ID,todo,2,2,3,10,voteidaho.gov + county clerks,Small but growing (Boise metro),Do county candidate lists include email?
+14,AL,todo,3,3,2,10,Probate judges / county lists,County commissions and school boards,Any statewide candidate list with emails?
+15,TN,todo,3,3,2,10,County election commissions,Nashville metro and county races,County candidate lists with emails?
+16,MO,todo,4,2,2,10,County clerks / election authorities,Many municipalities and school boards (April elections),St. Louis County and Jackson County candidate lists
+17,IL,todo,5,3,1,10,County clerk lists (no public emails),Largest number of local governments; 1168 candidates scraped but lists carry no emails,Only worth it with a free email source (filing-address saves)
+18,PA,todo,5,3,1,10,County boards of elections (no emails),Huge count of municipalities and school boards,Any county publishing candidate emails?
+19,IA,todo,3,2,2,9,County auditors,Cities and school boards (November odd years),Statewide candidate list with emails?
+20,NJ,todo,3,4,1,9,County clerks (no emails),"Dense, well-funded municipal races",County clerk candidate lists with emails?
+21,NY,todo,4,3,1,9,County boards of elections (no emails),Towns and counties; NYC council is a big buyer,Any county list with emails
+22,OH,todo,4,3,1,9,County boards of elections (no emails),Many cities and townships,Any county list with emails
+23,DC,todo,1,3,2,8,DCBOE candidate lists,"345 Advisory Neighborhood Commissioners plus council; one jurisdiction",Do DCBOE candidate lists include email?
+24,HI,todo,1,3,2,8,Office of Elections,Few local officials; no 2027 local elections; no Instantly time-zone campaign yet,Low priority until a Hawaii campaign exists
+25,AR,todo,2,2,2,8,County clerks,School boards and cities,Any list with emails?
+26,MS,todo,2,2,2,8,SOS + county circuit clerks,County offices (2027 elections),Qualifying lists with emails?
+27,NM,todo,2,2,2,8,SOS candidate portal,Regular local election in November odd years,Does the SOS portal show emails?
+28,WV,todo,2,2,2,8,SOS candidate search,Municipal elections moving to even years,Does the candidate search show emails?
+29,KS,todo,3,1,2,8,County election offices,"Many governments, but mostly small towns and townships",Low buy rate; only if a statewide email list exists
+30,MA,todo,3,3,1,8,City clerks (no statewide list),City councils and school committees,Any city publishing candidate emails?
+31,AK,todo,1,2,2,7,Anchorage municipal clerk,Anchorage only; no Instantly time-zone campaign yet,Low priority until an Alaska campaign exists
+32,MT,todo,2,1,2,7,County election offices,Small towns and school boards,State filing site refused our request
+33,NE,todo,2,1,2,7,County clerks,Small towns; Lincoln and Omaha are the buyers,Lincoln/Omaha candidate lists
+34,CT,todo,2,3,1,7,Town clerks,Town boards (most vote November odd years),Any town publishing emails?
+35,IN,todo,3,2,1,7,Election Division list (no emails),"Source built for candidates, but no emails",Only with a county posting filled declarations
+36,NH,todo,2,2,1,7,Town clerks,Town meetings; small offices,Low buy rate
+37,KY,todo,2,2,1,6,SOS filings (no emails for county races),No local races in 2027; candidate source already built,Revisit for 2028
+38,RI,todo,1,2,1,6,Board of Elections,Few 2027 local elections,Low priority
+39,WY,todo,1,1,2,5,County clerks,No regular 2027 local elections,Low priority
+40,ME,todo,1,1,1,5,Town clerks,Small towns,Low priority
+41,ND,todo,2,1,1,5,County auditors,Small towns and townships,Low priority
+42,SD,todo,2,1,1,5,County auditors,Small towns and school boards,Low priority
+43,VT,todo,1,1,1,5,Town clerks,Town meeting offices,Low priority
+,UT,blocked,,,,,vote.utah.gov returns 403,Blocked; don't work around it,Retry only if the site allows access
+,NV,blocked,,,,,SOS robots.txt disallows automated access,Blocked by robots.txt,
+,DE,blocked,,,,,Candidate list hides emails behind an anti-harvesting scrambler,Not usable,
+,WI,skipped,,,,,Wis. Stat. 11.1304(11) bars commercial use,Sam decided to skip Wisconsin (2026-11-29),
