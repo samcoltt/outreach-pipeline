@@ -45,10 +45,19 @@ def parse(text: str, url: str) -> list[dict]:
 
 
 def fetch() -> list[dict]:
-    out = []
+    """A file that comes back as something other than a PDF (an error or holding page) is skipped
+    with a warning, so one bad file doesn't sink the other three. Fail only if none of them is a PDF."""
+    out, skipped = [], []
     for f in FILES:
-        pdf = get(BASE + f).content
-        cache_raw("will", f, pdf)
-        with pdfplumber.open(io.BytesIO(pdf)) as doc:
+        r = get(BASE + f)
+        cache_raw("will", f, r.content)
+        if not r.content.lstrip().startswith(b"%PDF"):
+            skipped.append(f)
+            print(f"::warning title=will {f} is not a PDF::{r.headers.get('content-type', '?')}, "
+                  f"{len(r.content)} bytes, starts {r.content[:80]!r}")
+            continue
+        with pdfplumber.open(io.BytesIO(r.content)) as doc:
             out += parse("\n".join(p.extract_text() or "" for p in doc.pages), BASE + f)
+    if len(skipped) == len(FILES):
+        raise RuntimeError(f"None of the Will County files came back as a PDF: {', '.join(skipped)}")
     return out

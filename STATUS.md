@@ -2,6 +2,18 @@
 
 Newest entry first. Updated at the end of every session.
 
+## 2026-12-16: daily run fixed (Will County and Indiana)
+
+**Built or changed**
+- The daily run had failed every day since Dec 3 with no code change: one failed source fails the whole run, and two were failing.
+- `will`: a file that comes back as something other than a PDF is skipped with a warning annotation; the source fails only if all four do. The four PDFs open fine in a browser, so the bad file is probably only served to GitHub's servers.
+- `indiana`: returns nothing when the page links no candidate list, until Mar 1, 2027 (the 2027 list posts after the Feb 5 filing deadline). After that it still flags a layout change.
+- Each failed source now shows as its own error annotation on the run page.
+- actions/checkout v5 and actions/setup-python v6 (Node 20 is deprecated).
+
+**Open problems**
+- Not yet confirmed on GitHub: the next daily run will show it. Tests weren't run for this change.
+
 ## 2026-11-30 (afternoon): verification moves to an always-on PC
 
 **Built or changed**

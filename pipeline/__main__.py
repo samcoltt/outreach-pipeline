@@ -39,6 +39,7 @@ def main():
                 print(sources.run(name, only_active=not args.source))
             except Exception as e:  # already logged to runs + sources.last_error; keep going
                 print(f"{name}: FAILED {e!r}")
+                print(f"::error title=scrape {name} failed::{e!r}")  # shows on the run page and in GitHub's email
                 failed.append(name)
         raise SystemExit(1 if failed else 0)
     elif args.job == "officeholders":

@@ -17,12 +17,17 @@ from pipeline.sources import FEDERAL, cache_raw, candidate, get, tidy_name
 PAGE = "https://www.in.gov/sos/elections/candidate-information/"
 SOURCE = {"state": "IN", "name": "Indiana Election Division: candidate list", "kind": "candidate_list", "url": PAGE,
           "parser": "indiana", "notes": "Public list, no emails or contact details. No commercial-use limits found."}
+LIST_EXPECTED_BY = date(2027, 3, 1)  # a few weeks past the Feb 5, 2027 filing deadline
 
 
 def list_links(html: str, today: date) -> list[str]:
     """Links named like '2027 Primary Candidate List' for this year or later."""
     links = BeautifulSoup(html, "html.parser").find_all("a", href=True)
     if not any(re.search("candidate list", a.get_text(), re.I) for a in links):
+        # Between elections the Division takes the old lists down and links none (true since early Dec 2026).
+        # The 2027 list posts after the Feb 5, 2027 filing deadline, so only call it a layout change after that.
+        if today < LIST_EXPECTED_BY:
+            return []
         raise RuntimeError("No candidate list linked from the Indiana candidate page; the layout changed")
     out = []
     for a in links:
