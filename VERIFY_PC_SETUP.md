@@ -106,6 +106,23 @@ All of this is on the dashboard's Overview page.
 
 **Only this PC should verify.** The main PC's `daily_write.bat` no longer runs verify. Don't run `python -m pipeline verify` on the main PC while this PC is set up. (If a run on another computer started in the last 2 hours and hasn't finished, a new run skips itself, but don't rely on that.)
 
+## Stats every 15 minutes
+
+This PC also pulls sends, replies, bounces and opt-outs from Instantly and checks the kill switch. It doesn't turn verification on. Set it up once:
+
+1. Open the Start menu, type **PowerShell**, right-click it and choose **Run as administrator**.
+2. Paste:
+
+```
+cd "$HOME\Documents\Outreach pipeline"
+git pull
+powershell -ExecutionPolicy Bypass -File .\setup_stats_pc.ps1
+```
+
+3. To let the main PC turn this one on, restart into the BIOS, turn on **Wake on LAN** (some call it "Power on by PCI-E") and set **Restore on AC power loss** to **On**. Waking only works while both PCs are on the same home network.
+
+After this, the PC downloads new code from GitHub (`main`) before every stats run.
+
 ## Updating the code later
 
 When Claude changes the pipeline on the main PC and pushes it to GitHub, update this PC from PowerShell:

@@ -2,6 +2,20 @@
 
 Newest entry first. Updated at the end of every session.
 
+## 2026-12-17: stats every 15 minutes on the always-on PC (built, not installed yet)
+
+**Built or changed**
+- Why stats lagged every morning: the 8:00 am CT pull came before the first Eastern sends (about 8:15), and GitHub starts scheduled jobs hours late.
+- `stats_worker.bat` + `setup_stats_pc.ps1`: the always-on PC updates its own code, then pulls stats and checks the kill switch every 15 minutes. GitHub's runs stay as a backup. Moving the morning one to 10:10 am CT is edited locally but not pushed: the gh login needs the `workflow` permission.
+- The setup also turns on wake-on-LAN in Windows and saves that PC's network address (`stats_pc_mac`).
+
+**Decisions**
+- Sam: stats runs on the Docker PC. Verification stays off until January 2027.
+
+**Open**
+- That PC is powered off and no remote access or wake-up was ever set up on it. It needs one visit: VERIFY_PC_SETUP.md, "Stats every 15 minutes".
+- First bounce: 1 catch-all address (11 catch-all sends, 19 valid sends so far). The kill switch starts judging at 50 sends.
+
 ## 2026-12-16 (late): stats gap found and fixed; inbound-experiment merged into main
 
 **Built or changed**

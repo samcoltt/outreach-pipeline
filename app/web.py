@@ -483,7 +483,7 @@ def settings_page(request: Request):
     tiers = q("office_tiers").select("*").order("tier").order("id").execute().data
     untiered = Counter((r["office"] or "", r["state"] or "") for r in
                        db.all_rows(q("send_order").select("office, state").is_("office_tier_id", "null").order("id")))
-    hidden = {"verify_used_today", "brave_searches", "instantly_stats_since", "kill_switch_reason"}
+    hidden = {"verify_used_today", "brave_searches", "instantly_stats_since", "kill_switch_reason", "stats_pc_mac"}
     groups = {g: [] for g in SETTING_GROUPS}
     for r in sorted(db.select("settings"), key=lambda r: r["key"]):
         if r["key"] not in hidden:
