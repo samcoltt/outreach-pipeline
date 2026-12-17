@@ -227,6 +227,62 @@ def push() -> str:
         raise
 
 
+# ---------- recheck ----------
+
+def recheck(dry_run: bool = False, verifier=None) -> str:
+    """People already loaded in Instantly but not emailed yet, whose address check is over STALE_DAYS old: check them
+    again with MillionVerifier. push() only checks the age before loading, so a long pause needs this.
+    Still good: stays. Invalid: removed for good. Anyone else leaves Instantly and goes back to "approved", where
+    push() holds them until the verify job re-checks them (or sends a fresh catch_all to the catch-all campaign).
+    So nobody stays loaded on an old check, even when credits run out. Ignores verify_enabled: it never uses Reacher."""
+    from pipeline import verify
+    if verifier is None:
+        key = os.environ.get("MILLIONVERIFIER_API_KEY")
+        if not key:
+            raise RuntimeError("Set MILLIONVERIFIER_API_KEY in .env to re-check the people in Instantly")
+        verifier = verify.MillionVerifier(key)
+    run_id = None if dry_run else log_run("recheck")
+    n = {"good": 0, "invalid": 0, "catch_all": 0, "held": 0}
+    try:
+        cutoff = datetime.now(timezone.utc) - timedelta(days=STALE_DAYS)
+        loaded = {c["email"].lower(): c for c in db.all_rows(
+            db.client().table("contacts").select("id, email, verified_at").eq("status", "in_instantly").order("id"))}
+        unsent = [(kind, lead, loaded[lead["email"].lower()])
+                  for (kind, _), cid in campaigns(settings()).items()
+                  for lead in list(pages("POST", "/leads/list", {"campaign": cid}))
+                  if lead.get("status") == 1 and not lead.get("timestamp_last_contact") and lead["email"].lower() in loaded]
+        due = [u for u in unsent if not u[2]["verified_at"] or datetime.fromisoformat(u[2]["verified_at"]) < cutoff]
+        if dry_run:
+            return (f"{len(unsent)} in Instantly not emailed yet, {len(due)} with a check over {STALE_DAYS} days old; "
+                    f"{verifier.credits_left()} {verifier.NAME} credits (dry run, nothing changed)")
+        for kind, lead, c in due:
+            result = verifier.check(c["email"]) if verifier.credits_left() > 0 else None
+            fresh = {"verify_status": result, "verified_at": now(), "verified_by": verifier.NAME}
+            if result == "valid" or (result == "catch_all" and kind == "catch_all"):
+                db.update("contacts", fresh, id=c["id"])
+                n["good"] += 1
+                continue
+            call("DELETE", f"/leads/{lead['id']}")  # first: if anything after this fails, they still can't be emailed
+            if result == "invalid":
+                fields = {**fresh, "status": "new"}
+            elif result == "catch_all":
+                fields = {**fresh, "status": "approved"}
+            else:
+                fields = {"status": "approved"}  # unknown, no answer or no credits: keep the old date, so verify re-checks
+            db.update("contacts", fields, id=c["id"])
+            db.update("emails", {"instantly_lead_id": None}, contact_id=c["id"])
+            n[result if result in ("invalid", "catch_all") else "held"] += 1
+        summary = (f"{len(due)} of {len(unsent)} unsent people needed a new check: {n['good']} still good, {n['invalid']} invalid "
+                   f"and removed, {n['catch_all']} moving to the catch-all campaign, {n['held']} taken out until verify "
+                   f"re-checks them")
+        finish(run_id, True, summary)
+        return summary
+    except Exception as e:
+        if run_id:
+            finish(run_id, False, repr(e))
+        raise
+
+
 # ---------- stats ----------
 
 def set_status(c: dict, target: str):

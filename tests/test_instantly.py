@@ -8,6 +8,19 @@ from pipeline import db, instantly
 
 calls = []
 FOOTER = {"on": False}
+LOADED = []  # leads for the recheck part
+
+
+class FakeVerifier:
+    """Answers by name; only 5 credits, so the sixth person goes unchecked."""
+    NAME, left = "Fake", 5
+
+    def credits_left(self):
+        return self.left
+
+    def check(self, email):
+        self.left -= 1
+        return {"good": "valid", "bad": "invalid", "catch": "catch_all", "unk": "unknown", "none": None}[email.split("@")[0].split("-")[1]]
 
 
 def fake(request: httpx.Request) -> httpx.Response:
@@ -32,6 +45,10 @@ def fake(request: httpx.Request) -> httpx.Response:
     if path == "/emails":
         return httpx.Response(200, json={"items": [{"id": "m3", "lead": "inst-a@gmail.com", "is_auto_reply": 0,
                                                     "timestamp_email": "2026-11-24T09:00:00Z", "content_preview": "Stop emailing me please"}]})
+    if path == "/leads/list" and LOADED:
+        return httpx.Response(200, json={"items": LOADED if body["campaign"] == "camp-main" else []})
+    if path.startswith("/leads/lead-") and request.method == "DELETE":
+        return httpx.Response(200, json={})
     if path == "/leads/list":
         return httpx.Response(200, json={"items": [{"id": "lead-a", "email": "inst-a@gmail.com", "status": 1}]})
     return httpx.Response(404, json={"error": path})
@@ -90,6 +107,31 @@ def main():
         assert db.select("contacts", id=ids["inst-a@gmail.com"])[0]["status"] == "do_not_contact"
         assert "0 sent, 0 reply" in instantly.stats(), "second pull must not double-count"
         print("Stats: sends, replies and a 'stop' reply become events + do_not_contact, with no double counting.")
+
+        names = ["good", "bad", "catch", "unk", "none", "broke", "sent", "fresh"]
+        old_check = (datetime.now(timezone.utc) - timedelta(days=40)).isoformat()
+        more = db.insert("contacts", [{"full_name": f"Inst {x}", "first_name": "Inst", "contact_type": "candidate", "state": "IL",
+                                       "jurisdiction": "Testville", "email": f"inst-{x}@gmail.com", "verify_status": "valid",
+                                       "verified_at": fresh if x == "fresh" else old_check, "status": "in_instantly"} for x in names])
+        ids.update({r["email"]: r["id"] for r in more})
+        db.insert("emails", [{"contact_id": r["id"], "step": 1, "subject": "hello", "body": "Hi", "review_status": "approved",
+                              "instantly_lead_id": "lead-x"} for r in more])
+        LOADED.extend({"id": f"lead-{x}", "email": f"inst-{x}@gmail.com", "status": 1,
+                       **({"timestamp_last_contact": fresh} if x == "sent" else {})} for x in names)
+        calls.clear()
+        assert "7 in Instantly not emailed yet, 6 with" in instantly.recheck(dry_run=True, verifier=FakeVerifier())
+        assert not any(m == "DELETE" for m, p, b in calls), "a dry run must change nothing"
+        print(instantly.recheck(verifier=FakeVerifier()))
+        got = {x: db.select("contacts", id=ids[f"inst-{x}@gmail.com"])[0] for x in names}
+        assert {x: (c["status"], c["verify_status"]) for x, c in got.items()} == {
+            "good": ("in_instantly", "valid"), "bad": ("new", "invalid"), "catch": ("approved", "catch_all"), "unk": ("approved", "valid"),
+            "none": ("approved", "valid"), "broke": ("approved", "valid"), "sent": ("in_instantly", "valid"), "fresh": ("in_instantly", "valid")}, got
+        is_old = lambda x: datetime.fromisoformat(got[x]["verified_at"]) < datetime.now(timezone.utc) - timedelta(days=30)
+        assert [x for x in names if is_old(x)] == ["unk", "none", "broke", "sent"], "held people must stay stale, so push holds them"
+        assert sorted(p for m, p, b in calls if m == "DELETE") == [f"/leads/lead-{x}" for x in ("bad", "broke", "catch", "none", "unk")]
+        kept = {x for x in names if db.select("emails", contact_id=ids[f"inst-{x}@gmail.com"])[0]["instantly_lead_id"]}
+        assert kept == {"good", "sent", "fresh"}, kept
+        print("Recheck: good stays, invalid is removed, and anyone not confirmed leaves Instantly and is held.")
     finally:
         for i in ids.values():
             db.delete("contacts", id=i)

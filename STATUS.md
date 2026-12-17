@@ -16,7 +16,9 @@ Newest entry first. Updated at the end of every session.
 - That PC is powered off and no remote access or wake-up was ever set up on it. It needs one visit: VERIFY_PC_SETUP.md, "Stats every 15 minutes".
 - Until then, this PC runs stats every 45 minutes with no window (task "Outreach stats", `pythonw -m pipeline stats`). Delete that task once the always-on PC has taken over.
 - The "Outreach daily write" task could never start (unquoted path). Fixed, no window; first run Mon Jan 4, 8:00 am (Sam: early January).
-- Before Jan 5: every ready contact and everyone already in Instantly was verified Nov 29 to Dec 1, so all are past the 30-day limit by then. Push holds stale ones, but the unsent people already in Instantly would go out unchecked. Needs the always-on PC and `verify_enabled`.
+- Before Jan 5: every ready contact was verified Nov 29 to Dec 1, so push holds them until the always-on PC is on and `verify_enabled` is true (about Jan 4).
+- The 120 people already in Instantly but not emailed yet: new `python -m pipeline recheck` (MillionVerifier) runs Jan 4 at 7:00 am, and again before campaigns start on Jan 5. Invalid ones are removed; anyone it can't confirm leaves Instantly and is held. If it fails on Jan 5, campaigns don't start.
+- MillionVerifier has 63 credits, fewer than that group needs. Without more, the rest are held until Reacher re-checks them.
 - First bounce: 1 catch-all address (11 catch-all sends, 19 valid sends so far). The kill switch starts judging at 50 sends.
 
 ## 2026-12-16 (late): stats gap found and fixed; inbound-experiment merged into main

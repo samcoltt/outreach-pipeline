@@ -4,7 +4,8 @@
     python holiday_2026.py january    # Jan 5 on: all 8 inboxes at 10/day, end date cleared, campaigns started
 
 The December end date is set in Instantly itself, so the pause happens even if this PC is off.
-"january" runs from the "Outreach resume Jan 5" scheduled task (or by hand).
+"january" first re-checks everyone loaded but not emailed yet (pipeline recheck); if that fails, nothing starts.
+It runs from the "Outreach resume Jan 5" scheduled task (or by hand).
 """
 import sys
 
@@ -21,6 +22,8 @@ PLAN = {"december": ("2026-12-16", "2026-12-19"),  # end on Saturday: no sends t
 
 def apply(mode: str):
     start, end = PLAN[mode]
+    if mode == "january":
+        print(I.recheck())  # raises on an error, so campaigns never start on old checks
     s = I.settings()
     accounts = [a["email"] for a in I.call("GET", "/accounts", params={"limit": 100})["items"]
                 if a["email"].lower() not in I.NO_SEND]

@@ -9,6 +9,7 @@ JOBS = {
     "enrich": "Website check (OFF unless website_check_enabled = true; kept for later)",
     "write": "Draft and humanize email sequences (runs locally)",
     "push": "Send approved sequences to Instantly",
+    "recheck": "Re-check people loaded in Instantly but not emailed yet, if their check is over 30 days old (MillionVerifier)",
     "stats": "Pull replies, bounces and unsubscribes from Instantly",
     "optimize": "Score pitch angles and propose new ones",
     "inbound": "Read replies and inquiries; warm ones get a mockup site and a Gmail draft (runs locally)",
@@ -32,6 +33,7 @@ def main():
     o = sub.choices["optimize"]
     o.add_argument("--dry-run", action="store_true", help="show stats, allocation and kill-switch verdict; change nothing")
     o.add_argument("--force", action="store_true", help="propose a challenger even if one was proposed this week")
+    sub.choices["recheck"].add_argument("--dry-run", action="store_true", help="count who is due; change nothing, spend nothing")
     i = sub.choices["inbound"]
     i.add_argument("--fetch-only", action="store_true", help="pull new mail into the Inbox page; don't sort or draft")
     i.add_argument("--id", type=int, help="handle (or redo) one inbound message by id")
@@ -79,6 +81,9 @@ def main():
         if args.job == "stats":
             from pipeline import optimizer
             print(optimizer.guard())  # fresh bounce/unsubscribe numbers: check the kill switch now
+    elif args.job == "recheck":
+        from pipeline import instantly
+        print(instantly.recheck(dry_run=args.dry_run))
     elif args.job == "optimize":
         from pipeline import optimizer
         print(optimizer.run(dry_run=args.dry_run, force=args.force))
