@@ -1,9 +1,9 @@
 {% extends "base.html" %}
 {% block main %}
-<h1>Sources <span class="muted">{{ rows | length }}</span></h1>
+<div class="head"><h1>Sources<span class="sub">{{ rows | length }} sources, {{ rows | selectattr("last_error") | list | length }} with errors</span></h1></div>
 {% if rows %}
 <div class="toolbar"><input class="filter" data-table="sources" placeholder="Filter rows"></div>
-<div class="panel">
+<div class="panel scroll">
   <table class="grid" id="sources">
     <thead><tr><th>State</th><th>Name</th><th>Kind</th><th>Active</th><th>Last run</th><th class="num">Count</th><th>Error</th><th>Notes</th><th></th></tr></thead>
     <tbody>

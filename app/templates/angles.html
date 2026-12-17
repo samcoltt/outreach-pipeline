@@ -2,12 +2,19 @@
 {% block main %}
 {% set live = variants | rejectattr("status", "equalto", "proposed") | list %}
 {% set proposed = variants | selectattr("status", "equalto", "proposed") | list %}
-<h1>Angles</h1>
+<div class="head"><h1>Angles<span class="sub">{{ verdict }}</span></h1></div>
+<div class="kpis small">
+  {% for s in styles %}{% set a = arms(s) %}
+  <div class="kpi panel"><div class="n">{{ '%.1f%%' % (100 * a.positive_reply / a.sends) if a.sends else '-' }}</div><div class="l">{{ s | capitalize }}: positive reply rate</div>
+    <div class="s">{{ a.sends }} sent &middot; {{ '%.0f%%' % (100 * arm_best[s]) }} chance best</div></div>
+  {% endfor %}
+  <div class="kpi panel"><div class="n">{{ proposed | length }}</div><div class="l">Proposed angles</div></div>
+  <div class="kpi panel"><div class="n">{{ playbooks | selectattr("status", "equalto", "proposed") | list | length }}</div><div class="l">Proposed playbooks</div></div>
+</div>
 
 <h2>Experiment: personal vs generic</h2>
-<div class="panel" style="padding:8px 12px;margin-bottom:8px">{{ verdict }}
-  <span class="muted">&middot; {{ 'on' if settings.style_experiment != 'off' else 'off (everyone gets personal)' }}; the split stays even until each arm has {{ style_min }} sends</span></div>
-<div class="panel">
+<div class="panel" style="padding:10px 16px;margin-bottom:12px"><span class="muted">Experiment {{ 'on' if settings.style_experiment != 'off' else 'off (everyone gets personal)' }}; the split stays even until each arm has {{ style_min }} sends</span></div>
+<div class="panel scroll">
   <table class="grid">
     <thead><tr><th>Arm</th><th class="num">Sends</th><th class="num">Replies</th><th class="num">Reply rate</th><th class="num">Positive</th>
       <th class="num">Positive rate</th><th class="num">Unsubs</th><th class="num">Chance best (positive)</th><th class="num">Chance best (any reply)</th></tr></thead>
@@ -48,7 +55,7 @@
 <h2>Angle performance</h2>
 {% if live %}
 <div class="toolbar"><input class="filter" data-table="angles" placeholder="Filter rows"></div>
-<div class="panel">
+<div class="panel scroll">
   <table class="grid" id="angles">
     <thead><tr><th>Name</th><th>For</th><th>Status</th><th>By</th><th class="num">Sends</th><th class="num">Replies</th><th class="num">Reply rate</th>
       <th class="num">Positive</th><th class="num">Positive rate</th><th class="num">Unsubs</th><th class="num">Bounces</th>

@@ -1,8 +1,9 @@
 {% extends "base.html" %}
 {% block main %}
 {% set ready = groups.values() | rejectattr("flagged") | list %}
-<h1>Drafts <span class="muted">{{ ready | length }} ready to review, {{ groups | length - ready | length }} flagged</span></h1>
-<div class="toolbar">
+<div class="head">
+<h1>Drafts{% set r = last_runs.get('write') %}<span class="sub">{% if r %}Last write {{ r.started_at | ts }}: {{ r.summary }}{% else %}No write run yet{% endif %}</span></h1>
+<div class="actions">
   <form method="post" action="/drafts/write" style="display:inline">
     {% if writing %}<button disabled>Writing drafts&hellip; (see Job health on Overview)</button>
     {% else %}<button class="primary" {{ 'disabled' if not room }}>Write drafts ({{ room }} left today)</button>{% endif %}
@@ -12,7 +13,12 @@
     <button onclick="return confirm('Approve all {{ ready | length }} sequences that passed their checks?')">Approve all passing</button>
   </form>
   {% endif %}
-  {% set r = last_runs.get('write') %}{% if r %}<span class="muted">Last write: {{ r.started_at | ts }}, {{ r.summary }}</span>{% endif %}
+</div>
+</div>
+<div class="kpis small" style="margin-bottom:24px">
+  <div class="kpi panel"><div class="n">{{ ready | length }}</div><div class="l">Ready to review</div></div>
+  <div class="kpi panel"><div class="n {{ 'bad' if groups | length - ready | length }}">{{ groups | length - ready | length }}</div><div class="l">Flagged</div></div>
+  <div class="kpi panel"><div class="n">{{ room }}</div><div class="l">Drafts left today</div></div>
 </div>
 {% for cid, g in groups.items() %}
 <section class="seq panel">

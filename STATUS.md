@@ -2,6 +2,33 @@
 
 Newest entry first. Updated at the end of every session.
 
+## 2026-12-16: dashboard redesign
+
+**Built or changed**
+- New look across the dashboard: bigger type and numbers, roomier tables, page titles with their actions on the right, key numbers at the top of each page. The top bar wraps instead of scrolling, and Refresh is always visible. Sidebar badges show drafts to review and replies to send.
+- Overview leads with sends (today, 7 days, this year, all time live from Instantly), replies, and inbox health per sending inbox (status, warmup, score, daily limit, inbox placement).
+- Settings split into tabs (Switches, Sending, Campaigns, Writing, Experiment, Verification, Inbound, Sources, Office tiers).
+- Speed: Overview went from 7.5s to about 0.5s (median 0.7s over 5 loads). Migration 018 adds count views, so it no longer reads 22k rows. Page switches use htmx boost. Angles reads in parallel.
+
+**Open**
+- The stats pull misses sends: Instantly shows 10 sent on Dec 16 (14:14 UTC) but `events` has 0 after the 21:58 UTC pull. The Overview shows a "stats pull is behind" alert until this is fixed.
+- `tests/test_optimizer.py` fails: it expects 2 paused campaigns, but the guard now pauses 4 (the time-zone campaigns). Its fake Instantly means nothing live was paused.
+
+## 2026-12-13: first send batch queued, holiday pause
+
+**Built or changed**
+- 125 more sequences written (0 flagged); all 150 approved and pushed to Instantly (102 + 48). All four campaigns started.
+- `holiday_2026.py`: `december` = Dec 16-18 only (campaign end date 2026-12-19 set in Instantly), 5 inboxes at 10/day; the 3 slower-warming `samuel@` inboxes (studio, hq, co) are off the campaigns. `january` = all 8 inboxes at 10/day, end date cleared, start 2027-01-05, campaigns started. Windows task "Outreach resume Jan 5" runs it at 7:00 am Jan 5 (runs late if the PC is off).
+
+**Decisions**
+- Sam: `auto_approve` = true (drafts that pass the checks go straight out). `instantly_enabled` = true.
+- No cold sends Dec 21 to Jan 4 (holiday reply slump); warmup stays on.
+
+**Open**
+- Inbound: task "Outreach inbound" runs every 15 min on this PC with no window (`wscript run_hidden.vbs inbound_worker.bat`; `conhost --headless` didn't run, S4U needs admin). Gmail connected 2026-12-14 (IMAP login, read and draft save tested). Cloudflare keys aren't in `.env` yet: mockup links are local only.
+- ~150 sends is under every learning threshold (angles 150, arms 300, playbook 150); no decisions until January volume.
+- The writer's auto-approve path doesn't skip `records.unsure` emails the way the dashboard's Approve all does.
+
 ## 2026-12-03: Instantly ready, first 25 drafts, Maryland + Florida officeholders
 
 **Built or changed**

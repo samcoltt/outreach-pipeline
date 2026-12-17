@@ -112,20 +112,20 @@ Variant stats (sends, replies, positive replies, unsubscribes, bounces) are comp
 
 ## UI spec: TradingView-style
 
-The look is dark, dense, clean and data-first: tables and numbers, not decoration.
+The look is dark, clean and data-first: tables and numbers, not decoration. Each page puts its key numbers and main actions at the top, and nothing scrolls sideways except a wide table inside its own panel.
 
-- **Font:** `font-family: "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, sans-serif;` 13px base, 12px in tables, weight 600 for headings and key numbers.
-- **Colors:** background `#131722`, panels `#1E222D`, borders `#2A2E39`, text `#D1D4DC`, muted text `#787B86`, accent `#2962FF`, good `#089981`, bad `#F23645`.
-- **Style:** 1px borders, 4px corners, compact rows (28–32px), sticky table headers, sortable columns, a filter box on every table. No gradients, shadows, emoji or illustrations. A light theme is optional and comes later.
-- **Layout:** a left sidebar with the pages below. A top bar shows the kill-switch state, whether Instantly is enabled, and the last run time of each job.
+- **Font:** `font-family: "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, sans-serif;` 14px base, 13px in tables, weight 600 for headings and key numbers; headline numbers 30px (22px in secondary rows) with tabular figures and slight negative tracking.
+- **Colors:** background `#131722`, panels `#1E222D`, borders `#2A2E39`, text `#D1D4DC`, muted text `#8B8E99`, raised surfaces `#262B38`, accent `#2962FF`, good `#089981`, bad `#F23645`.
+- **Style:** 1px borders, 6px corners, table rows 38px with 16px cell padding, sticky table headers, sortable columns, a filter box on every table. No gradients, drop shadows, emoji or illustrations (the only glow is the input focus ring). Respect reduced motion and reduced transparency. A light theme is optional and comes later.
+- **Layout:** a left sidebar with the pages below. The sidebar shows counts for drafts to review and replies to send. A sticky, translucent top bar shows the kill-switch state, whether Instantly is enabled, the last run time of each job (wrapping, never scrolling) and Refresh. Page links use htmx `hx-boost`, so switching pages swaps the content without a full reload.
 - **Pages:**
-  - **Overview:** contacts by status; today's drafts and sends; 7-day reply, positive reply, bounce and unsubscribe rates; job health; alerts.
+  - **Overview:** alerts first; then sent today, 7 days, this year and all time (all time live from Instantly), replies, and how many sending inboxes are healthy; 7-day rates; the inbox health table (Instantly status, warmup, score, daily limit, inbox placement); then verification, the send queue, funnels, contacts by status and job health. Its counts come from the `contact_rollup`, `send_order_rollup` and `event_rollup` views, not row-by-row reads.
   - **Contacts:** a searchable table with filters for state, type, status and verify status. Clicking a row opens a detail drawer with the contact's emails and events.
   - **Sources:** each source with a "Run now" button, its last run, its count and any errors.
   - **Inbox:** replies and inquiries with category, summary, mockup (local and live link) and the draft; Check mail now, Mark sent, Dismiss, Retry.
   - **Drafts:** the review queue. Approve, edit or reject each sequence; bulk-approve; see the humanized text next to its checks.
   - **Angles:** the personal-vs-generic scoreboard with the chance each arm is best, the playbook versions (live, proposed, rolled back; Make live, Reject, Restore), the angle performance table, and proposed challenger angles.
-  - **Settings:** sender name, footer address, offer text, daily limits, the auto-approve toggle, the Instantly on/off switch, and the kill switch.
+  - **Settings:** tabs down the left (Switches, Sending, Campaigns, Writing, Experiment, Verification, Inbound, Sources, Other, Office tiers), one group at a time, each saving on its own. `SETTING_GROUPS` in `app/web.py` assigns keys to tabs; a new key with no group shows under Other.
 - **Launch:** `python -m app` opens the app in its own desktop window (pywebview), with a fallback to the browser at localhost. `start.bat` (Windows) and `start.command` (Mac) give a double-click launch.
 
 ## How to work with Sam

@@ -7,23 +7,29 @@
   <script src="/static/htmx.min.js"></script>
   <script src="/static/app.js" defer></script>
 </head>
-<body>
+<body hx-boost="true" hx-indicator="#progress">
+<div id="progress"></div>
 <nav class="side">
   <div class="brand">Capital Web Designs</div>
-  {% for p, label in [("overview", "Overview"), ("contacts", "Contacts"), ("sources", "Sources"),
-                      ("drafts", "Drafts"), ("inbox", "Inbox"), ("angles", "Angles"), ("settings", "Settings")] %}
-  <a href="/{{ '' if p == 'overview' else p }}" class="{{ 'on' if page == p }}">{{ label }}</a>
+  {% for p, label in [("overview", "Overview"), ("inbox", "Inbox"), ("drafts", "Drafts"), ("contacts", "Contacts"),
+                      ("angles", "Angles"), ("sources", "Sources"), ("settings", "Settings")] %}
+  <a href="/{{ '' if p == 'overview' else p }}" class="{{ 'on' if page == p }}">{{ label }}
+    {% if badges.get(p) %}<span class="badge">{{ badges[p] }}</span>{% endif %}</a>
   {% endfor %}
 </nav>
-<header class="top">
-  <span class="pill {{ 'bad' if settings.kill_switch == 'on' else 'good' }}">Kill switch: {{ settings.kill_switch or 'off' }}</span>
-  <span class="pill {{ 'good' if settings.instantly_enabled == 'true' }}">Instantly: {{ 'on' if settings.instantly_enabled == 'true' else 'off' }}</span>
-  {% for job in jobs if job != 'experiment' %}{% set r = last_runs.get(job) %}
-  <span class="run">{{ job }} <b class="{{ 'bad' if r and r.ok == false }}">{{ r.started_at | ts if r else 'never' }}</b></span>
-  {% endfor %}
-  <button onclick="location.reload()" style="margin-left:auto">Refresh</button>
-</header>
-<main>{% block main %}{% endblock %}</main>
+<div class="col">
+  <header class="top">
+    <span class="pill {{ 'bad' if settings.kill_switch == 'on' else 'good' }}">Kill switch {{ settings.kill_switch or 'off' }}</span>
+    <span class="pill {{ 'good' if settings.instantly_enabled == 'true' }}">Instantly {{ 'on' if settings.instantly_enabled == 'true' else 'off' }}</span>
+    <div class="jobs">
+      {% for job in jobs if job != 'experiment' %}{% set r = last_runs.get(job) %}
+      <span class="run {{ 'failed' if r and r.ok == false }}" title="{{ r.summary if r and r.summary }}"><span class="dot {{ 'good' if r and r.ok else 'bad' if r and r.ok == false else 'warn' if r else '' }}"></span>{{ job }} <b>{{ r.started_at | ts if r else 'never' }}</b></span>
+      {% endfor %}
+    </div>
+    <button onclick="location.reload()">Refresh</button>
+  </header>
+  <main>{% block main %}{% endblock %}</main>
+</div>
 <aside id="drawer"></aside>
 </body>
 </html>

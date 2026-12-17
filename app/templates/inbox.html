@@ -1,12 +1,16 @@
 {% extends "base.html" %}
 {% block main %}
-<h1>Inbox <span class="muted">replies and inquiries; warm ones get a mockup and a draft. You send every reply yourself.</span></h1>
-<div class="toolbar">
-  <form method="post" action="/inbox/check" style="display:inline">
-    {% if running %}<button disabled>Checking mail&hellip;</button>{% else %}<button class="primary">Check mail now</button>{% endif %}
-  </form>
-  {% for v in views %}<a href="/inbox?view={{ v | urlencode }}"><button class="{{ 'primary' if v == view }}" type="button">{{ v }} ({{ counts[v] }})</button></a>{% endfor %}
-  {% set r = last_runs.get('inbound') %}{% if r %}<span class="muted">Last check: {{ r.started_at | ts }}, {{ r.summary }}</span>{% endif %}
+<div class="head">
+  <h1>Inbox{% set r = last_runs.get('inbound') %}<span class="sub">Warm replies get a mockup and a draft. You send every reply yourself.{% if r %} Last check {{ r.started_at | ts }}: {{ r.summary }}{% endif %}</span></h1>
+  <div class="actions">
+    <form method="post" action="/inbox/check" style="display:inline">
+      {% if running %}<button disabled>Checking mail&hellip;</button>{% else %}<button class="primary">Check mail now</button>{% endif %}
+    </form>
+  </div>
+</div>
+<div class="kpis small" style="margin-bottom:16px">
+  {% for v in views %}<a class="kpi panel" href="/inbox?view={{ v | urlencode }}" style="color:inherit;text-decoration:none;{{ 'border-color:var(--accent)' if v == view }}">
+    <div class="n {{ 'good' if v == 'to send' and counts[v] }}">{{ counts[v] }}</div><div class="l">{{ v | capitalize }}</div></a>{% endfor %}
 </div>
 {% if not gmail %}<div class="alert">Gmail isn't connected (GMAIL_ADDRESS / GMAIL_APP_PASSWORD in .env): inquiries to your main inbox aren't read, and drafts stay on this page.</div>{% endif %}
 {% if not published %}<div class="alert">Mockups aren't published (no Cloudflare keys in .env): they open here, and drafts carry [MOCKUP LINK] for you to replace.</div>{% endif %}
