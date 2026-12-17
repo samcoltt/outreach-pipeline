@@ -25,7 +25,7 @@ from string import Template
 
 import httpx
 
-from pipeline import db, experiment, learn, optimizer
+from pipeline import db, experiment, learn, optimizer, records
 from pipeline.sources import now
 
 PROMPT = Template((Path(__file__).parent / "prompt.md").read_text(encoding="utf-8"))
@@ -299,7 +299,7 @@ def save(c: dict, angle: dict, seq: dict, humanized: bool, writer: str, settings
                      "humanized": humanized, "writer": writer, "style": style, "playbook_id": playbook_id,
                      "checks": check_email(step, subject, body, allowed, settings, humanized)})
     ok = not any(r["checks"]["problems"] for r in rows)
-    auto = ok and settings.get("auto_approve") == "true"
+    auto = ok and settings.get("auto_approve") == "true" and not records.unsure(c)  # handwriting-read: Sam checks it
     for r in rows:
         r["review_status"] = "approved" if auto else "pending" if ok else "flagged"
     db.insert("emails", rows)
