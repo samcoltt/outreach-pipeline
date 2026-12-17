@@ -14,6 +14,8 @@ Newest entry first. Updated at the end of every session.
 
 **Open**
 - That PC is powered off and no remote access or wake-up was ever set up on it. It needs one visit: VERIFY_PC_SETUP.md, "Stats every 15 minutes".
+- Until then, this PC runs stats every 45 minutes with no window (task "Outreach stats", `pythonw -m pipeline stats`). Delete that task once the always-on PC has taken over.
+- The "Outreach daily write" task can't start: its path isn't quoted, so Windows splits it at the space in "Web Design Business". Not fixed yet, because with `auto_approve` and `instantly_enabled` on, it would write and queue real emails.
 - First bounce: 1 catch-all address (11 catch-all sends, 19 valid sends so far). The kill switch starts judging at 50 sends.
 
 ## 2026-12-16 (late): stats gap found and fixed; inbound-experiment merged into main
