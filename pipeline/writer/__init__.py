@@ -5,6 +5,10 @@
     python -m pipeline write --contact 123   # one contact, even before its email is verified
     python -m pipeline write --writer ollama
 
+Each contact gets an experiment arm (pipeline/experiment.py): 'personal' (written from their own row) or
+'generic' (a pooled pitch for everyone, only the first name changes). Every draft follows the active
+writing playbook (pipeline/learn.py), and records its arm and playbook so replies can be traced back.
+
 Drafts that pass every check are saved as 'pending' for review (or 'approved' if auto_approve is on).
 Drafts that fail are saved as 'flagged' with the reasons, and never reach the review queue as-is.
 If Claude hits your Pro usage limit mid-run, the run stops; the remaining contacts wait for the next
@@ -21,15 +25,23 @@ from string import Template
 
 import httpx
 
-from pipeline import db, optimizer
+from pipeline import db, experiment, learn, optimizer
 from pipeline.sources import now
 
 PROMPT = Template((Path(__file__).parent / "prompt.md").read_text(encoding="utf-8"))
 WORD_LIMITS = {1: 120, 2: 80, 3: 80}
-OPT_OUT = "If you'd rather not hear from me, reply \"stop\" and I won't email you again."
 SITE = "capitalwebdesigners.com"
 HUMANIZE = ("\n\nBefore you answer, run the humanizer:humanizer skill on your draft (the subject and all three emails) "
             "and apply its edits, while still following every rule above. Then output only the JSON.")
+TYPE_TEXT = {"candidate": "candidate in an upcoming election", "officeholder": "current officeholder"}
+GENERIC_NAME = "FIRSTNAME"  # stands in for the first name in a generic template
+STYLE_RULES = {
+    "personal": ("Write this for this one person. Use their office and where they serve in email 1, and the year their seat is "
+                 "next on the ballot if it's listed. The subject may name their town or office. You may say how a site could help "
+                 "someone in that kind of office, as a possibility, never as a fact or statistic about them or their district."),
+    "generic": ("This exact text goes to many people, so it must fit any of them. Don't mention any office, place, state, "
+                "district, year or date. The only personal detail is the first name. Keep it specific about what I offer."),
+}
 STATE_NAMES = {"IL": "Illinois", "WI": "Wisconsin", "TX": "Texas", "NC": "North Carolina", "WA": "Washington",
                "VA": "Virginia", "LA": "Louisiana", "KY": "Kentucky", "IN": "Indiana"}
 # The site is personal or campaign: never imply a government endorsement or that public money pays for it.
@@ -140,7 +152,7 @@ def facts(c: dict) -> dict:
     held = c["contact_type"] == "officeholder"
     rows = {"Name": c["full_name"], "First name": c.get("first_name"), ("Holds" if held else "Running for"): c.get("office"),
             "Where": c.get("jurisdiction"), "State": STATE_NAMES.get(c.get("state"), c.get("state")),
-            "Type": {"candidate": "candidate in an upcoming election", "officeholder": "current officeholder"}.get(c["contact_type"]),
+            "Type": TYPE_TEXT.get(c["contact_type"]),
             ("Won the election on" if held else "Election date"): c.get("election_date"),
             # only when the term length is published; the exact date is approximate, so only the year
             "Seat is next on the ballot in": held and (c.get("next_election") or "")[:4]}
@@ -148,16 +160,42 @@ def facts(c: dict) -> dict:
     return {k: v for k, v in rows.items() if v}
 
 
-def build_prompt(c: dict, angle: dict, settings: dict) -> str:
+def first_name(c: dict) -> str:
+    return c.get("first_name") or c["full_name"].split()[0]
+
+
+def build_prompt(c: dict, angle: dict, settings: dict, style: str = "personal", playbook: str = "") -> str:
+    """style: personal (this contact's facts) or generic (c is just {"contact_type": ...}; FIRSTNAME stands in for the name)."""
+    if style == "generic":
+        rows, first = {"First name": GENERIC_NAME, "Type": TYPE_TEXT[c["contact_type"]]}, GENERIC_NAME
+    else:
+        rows, first = facts(c), first_name(c)
     return PROMPT.substitute(
-        sender_name=settings["sender_name"], facts="\n".join(f"- {k}: {v}" for k, v in facts(c).items()),
+        sender_name=settings["sender_name"], facts="\n".join(f"- {k}: {v}" for k, v in rows.items()),
         angle_name=angle["name"], angle_prompt=angle["angle_prompt"], offer_text=settings["offer_text"],
-        first_name=c.get("first_name") or c["full_name"].split()[0],
+        style_rule=STYLE_RULES[style], playbook=playbook.strip() or "(nothing learned yet)", first_name=first,
         limit1=WORD_LIMITS[1], limit2=WORD_LIMITS[2], limit3=WORD_LIMITS[3])
 
 
-def signature(settings: dict) -> str:
-    return f"{settings['sender_name']}\nCapital Web Designs\n{SITE}\n\n{settings['footer_address']}\n{OPT_OUT}"
+# ---------- the generic arm: a small pool of templates, written once ----------
+
+def generic_template(angle: dict, audience: str, playbook: dict, w: "Writer", settings: dict, slot: int) -> tuple[dict, bool]:
+    """The pooled generic sequence for this angle + playbook + audience + slot; written by Claude the first time."""
+    q = (db.client().table("generic_templates").select("*").eq("variant_id", angle["id"]).eq("audience", audience).eq("slot", slot))
+    q = q.eq("playbook_id", playbook["id"]) if playbook.get("id") else q.is_("playbook_id", "null")
+    if row := q.limit(1).execute().data:
+        return {"subject": row[0]["subject"], "emails": row[0]["emails"]}, row[0]["humanized"]
+    seq, humanized = w.write(build_prompt({"contact_type": audience}, angle, settings, "generic", playbook.get("body", "")))
+    if not all(GENERIC_NAME in e for e in seq["emails"]):
+        raise ValueError("generic template lost the FIRSTNAME placeholder")
+    db.insert("generic_templates", {"variant_id": angle["id"], "playbook_id": playbook.get("id"), "audience": audience,
+                                    "slot": slot, "subject": seq["subject"], "emails": seq["emails"],
+                                    "humanized": humanized, "writer": w.name})
+    return seq, humanized
+
+
+def fill(seq: dict, first: str) -> dict:
+    return {"subject": seq["subject"].replace(GENERIC_NAME, first), "emails": [e.replace(GENERIC_NAME, first) for e in seq["emails"]]}
 
 
 # ---------- automated checks ----------
@@ -178,17 +216,12 @@ def proper_nouns(text: str) -> set[str]:
 
 def check_email(step: int, subject: str, body: str, allowed: str, settings: dict, humanized: bool) -> dict:
     problems = []
-    sig = "\n" + signature(settings)
-    main, _, tail = body.partition("\n" + settings["sender_name"] + "\nCapital Web Designs")
-    if sig.strip() not in body:
-        problems.append("signature, footer address or opt-out line missing or changed")
+    main = body  # the signature, mailing address and opt-out footer live in the Instantly campaign steps
     words = len(main.split())
     if words > WORD_LIMITS[step]:
         problems.append(f"{words} words, over the {WORD_LIMITS[step]} limit")
     if LINK.search(main) or ADDRESS.search(main):
         problems.append("link, email address or phone number in the body")
-    if any(m.group(0).lower() != SITE for m in LINK.finditer(tail)):
-        problems.append(f"a link other than {SITE} in the signature")
     text = f"{subject}\n{main}"
     spam = [w for w in SPAM if w in text.lower()] + (["exclamation marks"] if text.count("!") > 1 else [])
     if spam:
@@ -256,13 +289,14 @@ def todo(n: int, contact: int | None) -> list[dict]:
     return [c for c in rows if c["email"].lower() not in blocked][:n]
 
 
-def save(c: dict, angle: dict, seq: dict, humanized: bool, writer: str, settings: dict) -> bool:
-    allowed, tail = allowed_text(c, angle, settings), "\n\n" + signature(settings)
+def save(c: dict, angle: dict, seq: dict, humanized: bool, writer: str, settings: dict,
+         style: str = "personal", playbook_id: int | None = None) -> bool:
+    allowed = allowed_text(c, angle, settings)
     rows = []
     for step, text in enumerate(seq["emails"], 1):
-        subject, body = (seq["subject"].strip() if step == 1 else ""), text.strip() + tail
+        subject, body = (seq["subject"].strip() if step == 1 else ""), text.strip()
         rows.append({"contact_id": c["id"], "variant_id": angle["id"], "step": step, "subject": subject, "body": body,
-                     "humanized": humanized, "writer": writer,
+                     "humanized": humanized, "writer": writer, "style": style, "playbook_id": playbook_id,
                      "checks": check_email(step, subject, body, allowed, settings, humanized)})
     ok = not any(r["checks"]["problems"] for r in rows)
     auto = ok and settings.get("auto_approve") == "true"
@@ -275,7 +309,7 @@ def save(c: dict, angle: dict, seq: dict, humanized: bool, writer: str, settings
 
 def run(limit: int | None = None, contact: int | None = None, writer: str | None = None) -> str:
     settings = {r["key"]: r["value"] for r in db.select("settings")}
-    missing = [k for k in ("sender_name", "footer_address", "offer_text") if not (settings.get(k) or "").strip()]
+    missing = [k for k in ("sender_name", "offer_text") if not (settings.get(k) or "").strip()]
     angles = optimizer.live_angles()
     problem = (f"Fill in {', '.join(missing)} on the Settings page first (every email needs them)" if missing
                else None if angles else "Approve at least one angle on the Angles page first")
@@ -285,6 +319,11 @@ def run(limit: int | None = None, contact: int | None = None, writer: str | None
     room = max(int(settings.get("daily_draft_limit") or 0) - drafted_today(), 0)
     n = 1 if contact else min(limit or room, room)
     w = make_writer(writer or settings.get("writer") or "claude", settings)
+    playbook = learn.active()
+    style_on = (settings.get("style_experiment") or "on") == "on"
+    style_stats = experiment.outcomes("style") if style_on else {}
+    style_used = experiment.drafted_per_style()
+    min_style = int(settings.get("style_min_sends") or 300)
     stats, used = optimizer.angle_stats(), {}
     for e in db.client().table("emails").select("variant_id").eq("step", 1).not_.is_("variant_id", "null").execute().data:
         used[e["variant_id"]] = used.get(e["variant_id"], 0) + 1
@@ -299,9 +338,14 @@ def run(limit: int | None = None, contact: int | None = None, writer: str | None
                 notes.append(f"{c['full_name']}: no approved {c['contact_type']} angle")
                 continue
             angle = optimizer.choose(fits, stats, used)
-            prompt = build_prompt(c, angle, settings)
+            style = experiment.choose_style(style_stats, style_used, min_style) if style_on else "personal"
             try:
-                seq, humanized = w.write(prompt)
+                if style == "generic":
+                    slot = (style_used["generic"] - 1) % experiment.GENERIC_POOL
+                    template, humanized = generic_template(angle, c["contact_type"], playbook, w, settings, slot)
+                    seq = fill(template, first_name(c))
+                else:
+                    seq, humanized = w.write(build_prompt(c, angle, settings, "personal", playbook["body"]))
             except UsageLimit as e:  # stop rather than fall back: drafts only come from Claude
                 notes.append(f"stopped: Claude Pro usage limit hit after {done} drafts; run again once it resets ({e})")
                 break
@@ -311,9 +355,10 @@ def run(limit: int | None = None, contact: int | None = None, writer: str | None
                 print(f"   {c['full_name']}: failed, {e!r}"[:200], flush=True)
                 continue
             done += 1
-            ok = save(c, angle, seq, humanized, w.name, settings)
+            ok = save(c, angle, seq, humanized, w.name, settings, style, playbook["id"])
             flagged += not ok
-            print(f"{done}. {c['full_name']} ({angle['name']}, {w.name}){'' if ok else ' FLAGGED'}", flush=True)
+            print(f"{done}. {c['full_name']} ({angle['name']}, {style}, playbook v{playbook['version']}, {w.name})"
+                  f"{'' if ok else ' FLAGGED'}", flush=True)
         summary = (f"{done} sequences written ({flagged} flagged), {failed} failed, daily limit room was {room}"
                    + ("; " + "; ".join(notes) if notes else ""))
         db.update("runs", {"finished_at": now(), "ok": True, "summary": summary[:1000]}, id=run_id)

@@ -26,3 +26,13 @@ document.addEventListener("input", (e) => {
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") document.getElementById("drawer").innerHTML = "";
 });
+
+// Settings tabs switch in place; the URL keeps ?tab= so Refresh and Save land on the same tab.
+document.addEventListener("click", (e) => {
+  const a = e.target.closest(".subnav a[data-tab]");
+  if (!a) return;
+  e.preventDefault();
+  for (const el of document.querySelectorAll("[data-tab]"))
+    el.matches("a") ? el.classList.toggle("on", el === a) : (el.hidden = el.dataset.tab !== a.dataset.tab);
+  history.replaceState(null, "", a.href);
+});

@@ -1,104 +1,150 @@
 {% extends "base.html" %}
 {% block main %}
-<h1>Overview</h1>
+{% set healthy = (inboxes or []) | selectattr("ok") | selectattr("warm_ok") | list %}
+<div class="head">
+  <h1>Overview<span class="sub">All-time totals are live from Instantly; today, 7-day and yearly numbers come from the stats pull. Last pull: {{ last_runs.stats.started_at | ts if last_runs.stats else 'never' }}</span></h1>
+  <div class="actions">
+    {% if badges.inbox %}<a href="/inbox"><button class="primary" type="button">{{ badges.inbox }} {{ 'reply' if badges.inbox == 1 else 'replies' }} to send</button></a>{% endif %}
+    {% if badges.drafts %}<a href="/drafts"><button type="button">{{ badges.drafts }} drafts to review</button></a>{% endif %}
+  </div>
+</div>
 
 {% if settings.kill_switch == 'on' %}<div class="alert">Kill switch is on. Nothing is pushed to Instantly.
   {% if settings.kill_switch_reason %}Tripped {{ settings.kill_switch_reason }}.{% endif %}
   To resume: fix the cause, resume the campaigns in Instantly, then set the kill switch to off in Settings.</div>{% endif %}
 {% if bounce_high %}<div class="alert">Bounce rate over the last 7 days is {{ rates.bounce }}, above the 2% limit.</div>{% endif %}
 {% if credits.paid and credits.balance is not none and credits.balance < low_credits %}<div class="alert">MillionVerifier balance is {{ credits.balance }} credits, under {{ low_credits }}. The next 30 days of sending need about {{ credits.need }}.</div>{% endif %}
+{% if inboxes and healthy | length < inboxes | length %}<div class="alert">{{ inboxes | length - healthy | length }} sending {{ 'inbox needs' if inboxes | length - healthy | length == 1 else 'inboxes need' }} attention. See Inbox health below.</div>{% endif %}
+{% if live and live.emails_sent_count > sent.all.sent %}<div class="alert">The stats pull is behind: Instantly shows {{ live.emails_sent_count }} sent, the database has {{ sent.all.sent }}. Today, 7-day and yearly numbers undercount until it catches up.</div>{% endif %}
 {% for job, r in last_runs.items() if r.ok == false %}
 <div class="alert">Last {{ job }} run failed ({{ r.started_at | ts }}): {{ r.summary }}</div>
 {% endfor %}
 
-<h2>Send queue by office tier <span class="muted">tier 1 sends first; Washington last (send_washington = {{ settings.send_washington }})</span></h2>
-<div class="panel">
-  <table>
-    <thead><tr><th>State</th><th>Tier 1</th><th>Tier 2</th><th>Tier 3</th><th>Needs a tier</th><th>Total</th></tr></thead>
+<div class="kpis">
+  <div class="kpi panel hero"><div class="n">{{ '{:,}'.format(sent.today.sent) }}</div><div class="l">Sent today</div></div>
+  <div class="kpi panel hero"><div class="n">{{ '{:,}'.format(sent.week.sent) }}</div><div class="l">Sent, last 7 days</div></div>
+  <div class="kpi panel hero"><div class="n">{{ '{:,}'.format(sent.year.sent) }}</div><div class="l">Sent this year</div></div>
+  <div class="kpi panel hero"><div class="n">{{ '{:,}'.format(live.emails_sent_count if live else sent.all.sent) }}</div><div class="l">Sent all time</div>
+    <div class="s">{% if live %}Live from Instantly &middot; {{ '{:,}'.format(live.contacted_count) }} people{% else %}Instantly didn't answer: from the stats pull{% endif %}</div></div>
+  <div class="kpi panel hero"><div class="n good">{{ '{:,}'.format(live.reply_count if live else sent.all.reply) }}</div><div class="l">Replies, all time</div>
+    <div class="s">{% if live %}{{ live.total_opportunities }} interested &middot; {{ live.bounced_count }} bounced &middot; {{ live.unsubscribed_count }} unsubscribed{% else %}{{ sent.all.positive_reply }} positive{% endif %}</div></div>
+  <div class="kpi panel hero"><div class="n {{ 'good' if healthy and healthy | length == inboxes | length else 'bad' if inboxes }}">{{ healthy | length }}{% if inboxes %}<span class="muted" style="font-size:18px"> / {{ inboxes | length }}</span>{% endif %}</div>
+    <div class="l">Inboxes healthy</div><div class="s">{% if inboxes %}{{ inboxes | sum(attribute='limit') }} sends a day of capacity{% else %}Instantly didn't answer{% endif %}</div></div>
+</div>
+<div class="kpis small" style="margin-top:12px">
+  <div class="kpi panel"><div class="n">{{ rates.reply }}</div><div class="l">Reply rate, 7 days</div></div>
+  <div class="kpi panel"><div class="n">{{ rates.positive_reply }}</div><div class="l">Positive reply rate, 7 days</div></div>
+  <div class="kpi panel"><div class="n {{ 'bad' if bounce_high }}">{{ rates.bounce }}</div><div class="l">Bounce rate, 7 days (limit 2%)</div></div>
+  <div class="kpi panel"><div class="n">{{ rates.unsubscribe }}</div><div class="l">Unsubscribe rate, 7 days</div></div>
+  <div class="kpi panel"><div class="n">{{ badges.drafts }}</div><div class="l">Drafts awaiting review</div></div>
+  <div class="kpi panel"><div class="n">{{ '{:,}'.format(credits.ready) }}</div><div class="l">Verified and ready to send</div></div>
+</div>
+
+<h2>Inbox health <span class="muted">Instantly warmup, last 7 days. Checked every 10 minutes.</span></h2>
+{% if inboxes %}
+<div class="panel scroll">
+  <table class="grid">
+    <thead><tr><th>Inbox</th><th>Status</th><th>Warmup</th><th class="num">Warmup score</th><th class="num">Daily limit</th>
+      <th class="num">Warmup emails sent</th><th class="num">Landed in inbox</th></tr></thead>
     <tbody>
-      {% for state, c in tiers %}
-      <tr><td>{{ state }}</td><td>{{ c[0] }}</td><td>{{ c[1] }}</td><td>{{ c[2] }}</td>
-          <td>{% if c[3] %}<a href="/settings#needs-tier">{{ c[3] }}</a>{% else %}0{% endif %}</td><td>{{ c[4] }}</td></tr>
-      {% endfor %}
+    {% for a in inboxes %}
+      <tr><td>{{ a.email }}</td>
+        <td><span class="dot {{ 'good' if a.ok else 'bad' }}"></span>{{ a.status }}</td>
+        <td><span class="dot {{ 'good' if a.warm_ok else 'bad' }}"></span>{{ a.warmup }}</td>
+        <td class="num {{ 'good' if (a.score or 0) >= 95 else 'bad' if (a.score or 0) < 80 else 'warn' }}">{{ a.score if a.score is not none else '-' }}</td>
+        <td class="num">{{ a.limit }}</td><td class="num">{{ a.warm_sent }}</td>
+        <td class="num {{ 'bad' if a.inbox_rate is not none and a.inbox_rate < 0.9 }}">{{ '%.0f%%' % (100 * a.inbox_rate) if a.inbox_rate is not none else '-' }}</td></tr>
+    {% endfor %}
     </tbody>
   </table>
 </div>
+{% else %}
+<div class="panel empty">Couldn't reach Instantly for inbox health. Check INSTANTLY_API_KEY in .env, then Refresh.</div>
+{% endif %}
 
-<h2>Verification <span class="muted">verifier: {{ credits.provider }}{% if not credits.paid %}, MillionVerifier fallback for unknowns {{ 'on' if settings.reacher_fallback_millionverifier == 'true' else 'off' }}{% endif %}</span></h2>
+<div class="cols">
+<div>
+<h2>Verification <span class="muted">{{ credits.provider }}{% if not credits.paid %}, MillionVerifier fallback {{ 'on' if settings.reacher_fallback_millionverifier == 'true' else 'off' }}{% endif %}</span></h2>
 <div class="toolbar">
   <form method="post" action="/verify/toggle" style="display:inline">
-    {% if settings.verify_enabled == 'false' %}<button class="primary">Turn verification on</button><span class="muted"> Verification is off.</span>
-    {% else %}<button class="danger">Turn verification off</button><span class="muted"> Verification is on (the always-on PC checks every 30 min).</span>{% endif %}
+    {% if settings.verify_enabled == 'false' %}<button class="primary">Turn verification on</button>
+    {% else %}<button class="danger">Turn verification off</button>{% endif %}
   </form>
   <form method="post" action="/verify/now" style="display:inline">
-    <input name="n" type="number" min="0" step="1" value="100" style="width:80px" aria-label="How many to verify">
+    <input name="n" type="number" min="0" step="1" value="100" style="width:84px" aria-label="How many to verify">
     <button>Verify now</button>
   </form>
-  {% if settings.verify_now and settings.verify_now != '0' %}<span class="muted">{{ settings.verify_now }} waiting to be checked. Set 0 to cancel.</span>{% endif %}
-  {% set r = last_runs.get('verify') %}{% if r %}<span class="muted">Last verify: {{ r.started_at | ts }}, {{ r.summary[:140] }}</span>{% endif %}
+  <span class="muted">{{ 'Off.' if settings.verify_enabled == 'false' else 'On: the always-on PC checks every 30 min.' }}
+    {% if settings.verify_now and settings.verify_now != '0' %}{{ settings.verify_now }} waiting. Set 0 to cancel.{% endif %}</span>
 </div>
-<div class="cards">
-  <div class="card panel"><div class="n">{{ credits.provider }}</div><div class="l">active verifier</div></div>
-  <div class="card panel"><div class="n {{ 'bad' if credits.paid and credits.balance is not none and credits.balance < low_credits }}">{{ credits.balance if credits.balance is not none else '?' }}</div><div class="l">MillionVerifier balance</div></div>
-  <div class="card panel"><div class="n {{ 'bad' if credits.paid and credits.balance is not none and credits.need > credits.balance }}">{{ credits.need }}</div><div class="l">{{ 'credits needed' if credits.paid else 'checks needed' }} for the next 30 days</div></div>
-  <div class="card panel"><div class="n">{{ credits.ready }}</div><div class="l">verified and ready (under 30 days old)</div></div>
+<div class="kpis small">
+  <div class="kpi panel"><div class="n {{ 'bad' if credits.paid and credits.balance is not none and credits.balance < low_credits }}">{{ '{:,}'.format(credits.balance) if credits.balance is not none else '?' }}</div><div class="l">MillionVerifier credits</div></div>
+  <div class="kpi panel"><div class="n {{ 'bad' if credits.paid and credits.balance is not none and credits.need > credits.balance }}">{{ '{:,}'.format(credits.need) }}</div><div class="l">{{ 'Credits' if credits.paid else 'Checks' }} needed, next 30 days</div></div>
+</div>
+{% set r = last_runs.get('verify') %}{% if r %}<p class="muted">Last verify {{ r.started_at | ts }}: {{ r.summary[:160] }}</p>{% endif %}
 </div>
 
-<h2>Officeholder funnel <span class="muted">serving now, priority until May 2027</span></h2>
-<div class="panel">
-  <table>
-    <thead><tr><th>State</th>{% for s in oh_steps %}<th>{{ s }}</th>{% endfor %}</tr></thead>
+<div>
+<h2>Send queue by office tier <span class="muted">tier 1 first, Washington last</span></h2>
+<div class="panel scroll">
+  <table class="grid">
+    <thead><tr><th>State</th><th class="num">Tier 1</th><th class="num">Tier 2</th><th class="num">Tier 3</th><th class="num">Needs a tier</th><th class="num">Total</th></tr></thead>
+    <tbody>
+      {% for state, c in tiers %}
+      <tr class="{{ 'total' if loop.last }}"><td>{{ state }}</td><td class="num">{{ '{:,}'.format(c[0]) }}</td><td class="num">{{ '{:,}'.format(c[1]) }}</td><td class="num">{{ '{:,}'.format(c[2]) }}</td>
+          <td class="num">{% if c[3] %}<a href="/settings?tab=tiers">{{ '{:,}'.format(c[3]) }}</a>{% else %}0{% endif %}</td><td class="num">{{ '{:,}'.format(c[4]) }}</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+</div>
+</div>
+
+<div class="cols">
+<div>
+<h2>Officeholder funnel <span class="muted">serving now</span></h2>
+<div class="panel scroll">
+  <table class="grid">
+    <thead><tr><th>State</th>{% for s in oh_steps %}<th class="num">{{ s | capitalize }}</th>{% endfor %}</tr></thead>
     <tbody>
       {% for state, counts in oh_funnel %}
-      <tr><td>{{ state }}</td>{% for n in counts %}<td>{{ n }}</td>{% endfor %}</tr>
+      <tr class="{{ 'total' if loop.last }}"><td>{{ state }}</td>{% for n in counts %}<td class="num">{{ '{:,}'.format(n) }}</td>{% endfor %}</tr>
       {% endfor %}
     </tbody>
   </table>
 </div>
-
+</div>
+<div>
 <h2>Candidate funnel <span class="muted">upcoming elections</span></h2>
-<div class="panel">
-  <table>
-    <thead><tr><th>State</th>{% for s in funnel_steps %}<th>{{ s }}</th>{% endfor %}</tr></thead>
+<div class="panel scroll">
+  <table class="grid">
+    <thead><tr><th>State</th>{% for s in funnel_steps %}<th class="num">{{ s | capitalize }}</th>{% endfor %}</tr></thead>
     <tbody>
       {% for state, counts in funnel %}
-      <tr><td>{{ state }}</td>{% for n in counts %}<td>{{ n }}</td>{% endfor %}</tr>
+      <tr class="{{ 'total' if loop.last }}"><td>{{ state }}</td>{% for n in counts %}<td class="num">{{ '{:,}'.format(n) }}</td>{% endfor %}</tr>
       {% endfor %}
     </tbody>
   </table>
+</div>
+</div>
 </div>
 
 <h2>Contacts by status</h2>
-<div class="cards">
+<div class="kpis small">
   {% for s in all_statuses %}
-  <div class="card panel"><div class="n">{{ statuses[s] }}</div><div class="l">{{ s }}</div></div>
+  <a class="kpi panel" href="/contacts?status={{ s }}" style="color:inherit;text-decoration:none"><div class="n">{{ '{:,}'.format(statuses[s]) }}</div><div class="l">{{ s.replace('_', ' ') }}</div></a>
   {% endfor %}
 </div>
 
 <h2>Email verification</h2>
-<div class="cards">
+<div class="kpis small">
   {% for s in all_verify + ["no email"] %}
-  <div class="card panel"><div class="n {{ 'good' if s == 'valid' else 'bad' if s == 'invalid' }}">{{ verify[s] }}</div><div class="l">{{ s }}</div></div>
+  <div class="kpi panel"><div class="n {{ 'good' if s == 'valid' else 'bad' if s == 'invalid' }}">{{ '{:,}'.format(verify[s]) }}</div><div class="l">{{ s.replace('_', ' ') }}</div></div>
   {% endfor %}
 </div>
 
-<h2>Today</h2>
-<div class="cards">
-  <div class="card panel"><div class="n">{{ pending }}</div><div class="l">drafts awaiting review</div></div>
-  <div class="card panel"><div class="n">{{ sent_today }}</div><div class="l">emails sent</div></div>
-</div>
-
-<h2>Last 7 days</h2>
-<div class="cards">
-  <div class="card panel"><div class="n">{{ week.sent }}</div><div class="l">sent</div></div>
-  <div class="card panel"><div class="n">{{ rates.reply }}</div><div class="l">reply rate</div></div>
-  <div class="card panel"><div class="n">{{ rates.positive_reply }}</div><div class="l">positive reply rate</div></div>
-  <div class="card panel"><div class="n {{ 'bad' if bounce_high }}">{{ rates.bounce }}</div><div class="l">bounce rate</div></div>
-  <div class="card panel"><div class="n">{{ rates.unsubscribe }}</div><div class="l">unsubscribe rate</div></div>
-</div>
-
 <h2>Job health</h2>
-<div class="panel">
+<div class="panel scroll">
   <table class="grid">
     <thead><tr><th>Job</th><th>Last run</th><th>Finished</th><th>Result</th><th>Summary</th></tr></thead>
     <tbody>

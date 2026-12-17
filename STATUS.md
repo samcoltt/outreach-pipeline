@@ -2,6 +2,25 @@
 
 Newest entry first. Updated at the end of every session.
 
+## 2026-12-16 (late): stats gap found and fixed; inbound-experiment merged into main
+
+**Built or changed**
+- Why the database was behind Instantly: GitHub's scheduled jobs run `main`, which only knew the two Central campaigns. All 10 Dec 16 sends came from the Eastern campaigns, so the 8 am and 5 pm stats pulls never looked there. A manual pull from this branch recorded all 10 (0 replies, bounces, unsubscribes).
+- Merged `inbound-experiment` into `main`, so scheduled stats and push now cover every time-zone campaign.
+- Tests no longer leave job runs in the live `runs` table (`tests/__init__.py` deletes them when a test exits). Removed 62 old fake push and stats runs from the job history.
+- `test_optimizer` fixed: it now blanks every zone's campaign setting, and passes.
+
+**Open**
+- Confirm on GitHub: the next scheduled stats run should show the Eastern campaigns' sends.
+
+## 2026-12-16: dashboard redesign
+
+**Built or changed**
+- New look across the dashboard: bigger type and numbers, roomier tables, page titles with their actions on the right, key numbers at the top of each page. The top bar wraps instead of scrolling, and Refresh is always visible. Sidebar badges show drafts to review and replies to send.
+- Overview leads with sends (today, 7 days, this year, all time live from Instantly), replies, and inbox health per sending inbox (status, warmup, score, daily limit, inbox placement).
+- Settings split into tabs (Switches, Sending, Campaigns, Writing, Experiment, Verification, Inbound, Sources, Office tiers).
+- Speed: Overview went from 7.5s to about 0.5s (median 0.7s over 5 loads). Migration 018 adds count views, so it no longer reads 22k rows. Page switches use htmx boost. Angles reads in parallel.
+
 ## 2026-12-16: daily run fixed (Will County and Indiana)
 
 **Built or changed**
@@ -13,6 +32,54 @@ Newest entry first. Updated at the end of every session.
 
 **Open problems**
 - Not yet confirmed on GitHub: the next daily run will show it. Tests weren't run for this change.
+
+## 2026-12-13: first send batch queued, holiday pause
+
+**Built or changed**
+- 125 more sequences written (0 flagged); all 150 approved and pushed to Instantly (102 + 48). All four campaigns started.
+- `holiday_2026.py`: `december` = Dec 16-18 only (campaign end date 2026-12-19 set in Instantly), 5 inboxes at 10/day; the 3 slower-warming `samuel@` inboxes (studio, hq, co) are off the campaigns. `january` = all 8 inboxes at 10/day, end date cleared, start 2027-01-05, campaigns started. Windows task "Outreach resume Jan 5" runs it at 7:00 am Jan 5 (runs late if the PC is off).
+
+**Decisions**
+- Sam: `auto_approve` = true (drafts that pass the checks go straight out). `instantly_enabled` = true.
+- No cold sends Dec 21 to Jan 4 (holiday reply slump); warmup stays on.
+
+**Open**
+- Inbound: task "Outreach inbound" runs every 15 min on this PC with no window (`wscript run_hidden.vbs inbound_worker.bat`; `conhost --headless` didn't run, S4U needs admin). Gmail connected 2026-12-14 (IMAP login, read and draft save tested). Cloudflare keys aren't in `.env` yet: mockup links are local only.
+- ~150 sends is under every learning threshold (angles 150, arms 300, playbook 150); no decisions until January volume.
+- The writer's auto-approve path doesn't skip `records.unsure` emails the way the dashboard's Approve all does.
+
+## 2026-12-03: Instantly ready, first 25 drafts, Maryland + Florida officeholders
+
+**Built or changed**
+- Footer lives only in Instantly (`{{accountSignature}}` under each `{{bodyN}}`); drafts carry none. "No thanks" / "not interested" replies and Instantly's Not Interested label go to do_not_contact (only stop-type replies count as unsubscribes).
+- One Instantly campaign per time zone (state picks it); Central = the original two, Eastern pair created. Pre-push guard: tracking off, plain text, stop on reply, weekdays 9-4 in the zone, footer in every step, never the airmailprimary inbox. Migration 017.
+- `db/state_priority.csv` ranks every state for officeholder scraping (CLAUDE.md: take the top `todo`).
+- Officeholders: **MD** 85 (2024 winners: Baltimore City, Hagerstown, Cumberland, boards of education); **FL** 39 (state offices only). Free checks run.
+- First 25 drafts written (all passed checks), waiting on the Drafts page.
+
+**Open**
+- MD 2026 general winners (~354 local + legislators, emails in the SBE CSV) load on the first `python -m pipeline officeholders --state MD` after the results pages say Official (mid-December).
+- FL local officials (~1,800 elected per cycle) have no emails in the state file; county sites: VoterFocus down for maintenance, Hillsborough and Pinellas block bots.
+- 37 FL offices (legislators, state attorneys, special districts) need a tier on Settings.
+- Pacific/Mountain Instantly campaigns not created (WA held; no Mountain contacts).
+
+## 2026-11-30 (night): personal vs generic test, self-updating writer, inbound mockups + drafts
+
+**Built or changed**
+- `RESEARCH_cold_email.md`: researched baseline (expect 2 to 4% replies, about 1% positive). It became playbook v1 (`pipeline/writer/playbook_v1.md`): 50 to 80 word first emails, an interest question instead of a meeting ask, 2 to 5 word subjects.
+- **Experiment** (`pipeline/experiment.py`): each new contact gets an arm, personal (written from their row) or generic (a pool of 3 shared versions per angle, only the first name changes), independent of the angle. Even split until each arm has `style_min_sends` (300) sends, then Thompson sampling with a 10% floor. Arm and playbook are stored on every email. `python -m pipeline experiment` prints the scoreboard; the Angles page shows it.
+- **Learner** (`pipeline/learn.py`, in `daily_write.bat`): weekly, once the live playbook has 150 sends, Claude rewrites the playbook from the scoreboard, winning and silent emails, and real replies. It goes live by itself (`auto_learn`) and is rolled back by itself if there's a 90% chance it does worse. Playbooks that touch the rules (links, "no website", public money, fake Re:, urgency) are rejected automatically. `auto_approve_angles` lets Claude's challenger angles go live too. Drafts are still reviewed.
+- **Inbound** (`pipeline/inbound.py`, `inbound_worker.bat` every 15 min): Instantly replies + Gmail (IMAP, app password, read-only) are sorted by Claude. Warm ones (interested, question, inquiry) log a positive reply, get a mockup site (`pipeline/mockup.py`) and a reply draft saved to Gmail Drafts; not-now gets a short draft; stop goes to do_not_contact. Nothing is sent. New **Inbox** page.
+- Mockups: one-file interactive sites (sections, mobile menu, working-looking forms, English/Español switch), only the person's own facts, "Sample text" labels, checked for network access and invented claims, served sandboxed, noindex, unguessable links. Published to Cloudflare Pages (`preview.capitalwebdesigners.com`) when the keys are set.
+- Migration 016. New tests: `tests/test_experiment.py`, `tests/test_inbound.py` (offline). The writer, learner and inbound flow were also run end to end on a fake database.
+
+**To do before it runs**
+- Run migration 016. Add `GMAIL_APP_PASSWORD` and the Cloudflare keys to `.env`, create the `cwd-previews` Pages project, register `inbound_worker.bat` (README: Inbound workflow setup).
+- In Instantly: send window 7 to 10 am recipient time, weekdays; step delays 3 then 5 days.
+
+**Decisions**
+- Sam asked for automatic learning, so `auto_learn` and `auto_approve_angles` default to true. The fixed rules, the automated checks and the review queue stay.
+- Warm replies are drafted from sam@capitalwebdesigners.com (cold mail still never sends from the main domain).
 
 ## 2026-11-30 (afternoon): verification moves to an always-on PC
 

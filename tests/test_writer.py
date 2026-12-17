@@ -14,7 +14,7 @@ GOOD = ("Hi Jane,\n\nI'm Sam. I build websites for local candidates, and I saw y
 
 def problems(body, step=1, subject="quick idea for your campaign", humanized=True):
     allowed = writer.allowed_text(CONTACT, ANGLE, SETTINGS)
-    return writer.check_email(step, subject, body + "\n\n" + writer.signature(SETTINGS), allowed, SETTINGS, humanized)["problems"]
+    return writer.check_email(step, subject, body, allowed, SETTINGS, humanized)["problems"]
 
 
 def main():
@@ -27,9 +27,8 @@ def main():
     assert any("Re:" in p for p in problems(GOOD, subject="Re: your campaign"))
     assert problems(GOOD, humanized=False) == ["not humanized"]
     allowed = writer.allowed_text(CONTACT, ANGLE, SETTINGS)
-    assert writer.check_email(1, "hi", GOOD, allowed, SETTINGS, True)["problems"], "missing footer must be flagged"
     assert writer.parse('Sure!\n{"subject": "s", "emails": ["a", "b", "c"]}')["emails"] == ["a", "b", "c"]
-    print("Checks catch links, invented numbers and names, spam, fake Re:, missing footer, word limits.")
+    print("Checks catch links, invented numbers and names, spam, fake Re:, word limits.")
 
     prompt = writer.build_prompt(CONTACT, ANGLE, SETTINGS)
     assert "Naperville CUSD 203" in prompt and "20% off" in prompt
@@ -44,8 +43,8 @@ def main():
         assert writer.save(c, ANGLE | {"id": None}, seq, True, "fake", SETTINGS)
         rows = db.client().table("emails").select("*").eq("contact_id", c["id"]).order("step").execute().data
         assert [r["review_status"] for r in rows] == ["pending"] * 3 and rows[0]["subject"] and not rows[1]["subject"]
-        assert rows[2]["body"].endswith(writer.OPT_OUT) and db.select("contacts", id=c["id"])[0]["status"] == "drafted"
-        print("Passing drafts are saved as pending with the footer; contact moves to drafted.")
+        assert "no thanks" not in rows[2]["body"] and db.select("contacts", id=c["id"])[0]["status"] == "drafted"
+        print("Passing drafts are saved as pending, with no footer (Instantly adds it); contact moves to drafted.")
         db.delete("emails", contact_id=c["id"])
         seq["emails"][0] += " Visit www.example.com"
         assert not writer.save(c, ANGLE | {"id": None}, seq, True, "fake", SETTINGS)

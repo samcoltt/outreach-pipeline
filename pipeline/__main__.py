@@ -3,7 +3,7 @@ import argparse
 
 JOBS = {
     "scrape": "Pull candidates and officials from public sources",
-    "officeholders": "Load current officeholders: certified 2023-2025 winners with a list email (NC, WA, VA, LA)",
+    "officeholders": "Load current officeholders: certified winners with a list email (NC, WA, VA, LA, MD, FL)",
     "records": "Find emails in public records for candidates with no site (reads handwriting locally with Claude)",
     "verify": "Check email addresses (MX + Reacher or MillionVerifier); obeys verify_enabled and verify_now",
     "enrich": "Website check (OFF unless website_check_enabled = true; kept for later)",
@@ -11,6 +11,9 @@ JOBS = {
     "push": "Send approved sequences to Instantly",
     "stats": "Pull replies, bounces and unsubscribes from Instantly",
     "optimize": "Score pitch angles and propose new ones",
+    "inbound": "Read replies and inquiries; warm ones get a mockup site and a Gmail draft (runs locally)",
+    "learn": "Update the writing playbook from what's getting replies, or roll it back (runs locally)",
+    "experiment": "Scoreboard: personal vs generic, playbooks and angles, with the chance each is best",
 }
 
 
@@ -20,7 +23,7 @@ def main():
     for name, help_text in JOBS.items():
         sub.add_parser(name, help=help_text)
     sub.choices["scrape"].add_argument("--source", help="one source module, e.g. openstates (default: all)")
-    sub.choices["officeholders"].add_argument("--state", help="NC, WA, VA or LA (default: all)")
+    sub.choices["officeholders"].add_argument("--state", help="NC, WA, VA, LA, MD or FL (default: all)")
     sub.choices["enrich"].add_argument("--limit", type=int, default=30, help="max searches this run (default 30, ~999 a month)")
     w = sub.choices["write"]
     w.add_argument("--limit", type=int, help="max sequences this run (default: what's left of daily_draft_limit)")
@@ -29,6 +32,12 @@ def main():
     o = sub.choices["optimize"]
     o.add_argument("--dry-run", action="store_true", help="show stats, allocation and kill-switch verdict; change nothing")
     o.add_argument("--force", action="store_true", help="propose a challenger even if one was proposed this week")
+    i = sub.choices["inbound"]
+    i.add_argument("--fetch-only", action="store_true", help="pull new mail into the Inbox page; don't sort or draft")
+    i.add_argument("--id", type=int, help="handle (or redo) one inbound message by id")
+    lr = sub.choices["learn"]
+    lr.add_argument("--force", action="store_true", help="write a new playbook now (skips the one-week wait)")
+    lr.add_argument("--dry-run", action="store_true", help="show what it would do; change nothing")
     args = parser.parse_args()
 
     if args.job == "scrape":
@@ -73,6 +82,15 @@ def main():
     elif args.job == "optimize":
         from pipeline import optimizer
         print(optimizer.run(dry_run=args.dry_run, force=args.force))
+    elif args.job == "inbound":
+        from pipeline import inbound
+        print(inbound.run(fetch_only=args.fetch_only, only_id=args.id))
+    elif args.job == "learn":
+        from pipeline import learn
+        print(learn.run(force=args.force, dry_run=args.dry_run))
+    elif args.job == "experiment":
+        from pipeline import experiment
+        print(experiment.report())
     else:
         print(f"'{args.job}' is not built yet.")
 
