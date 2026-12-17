@@ -43,7 +43,8 @@ def main():
     rows = [{"contact_id": c["id"], "type": "sent", "occurred_at": (t + timedelta(seconds=i)).isoformat()} for i in range(200)]
     rows += [{"contact_id": c["id"], "type": "bounce", "occurred_at": (t + timedelta(seconds=300 + i)).isoformat()} for i in range(8)]
     before = db.get_setting("kill_switch")
-    saved = {k: db.get_setting(k) for k in ("kill_switch", "kill_switch_reason", "instantly_campaign_main", "instantly_campaign_catchall")}
+    zones = [instantly.setting_key(k, z) for k in ("valid", "catch_all") for z in instantly.ZONES]
+    saved = {k: db.get_setting(k) for k in ("kill_switch", "kill_switch_reason", *zones)}
     try:
         db.insert("events", rows)
         verdict = optimizer.guard(dry_run=True)
@@ -55,7 +56,7 @@ def main():
         paused = []
         instantly._http = httpx.Client(base_url=instantly.API, transport=httpx.MockTransport(
             lambda r: paused.append(r.url.path) or httpx.Response(200, json={"id": "x"})))
-        for k, v in {"instantly_campaign_main": "camp-main", "instantly_campaign_catchall": "camp-low", "kill_switch": "off"}.items():
+        for k, v in {**dict.fromkeys(zones, ""), "instantly_campaign_main": "camp-main", "instantly_campaign_catchall": "camp-low", "kill_switch": "off"}.items():
             db.set_setting(k, v)
         print(optimizer.guard())
         assert db.get_setting("kill_switch") == "on" and sorted(paused) == ["/api/v2/campaigns/camp-low/pause",
