@@ -1,7 +1,7 @@
 """Instantly API v2: push approved sequences as leads, and pull stats back (Growth plan has no webhooks).
 
     python -m pipeline push    # only while settings.instantly_enabled is true and the kill switch is off
-    python -m pipeline stats   # read-only on Instantly's side; safe to run any time
+    python -m pipeline stats   # pulls stats, then the kill-switch check and the daily inbox ramp (ramp)
 
 Each lead carries custom variables subject1, body1, body2, body3; the campaign's 3 steps are just
 {{subject1}} / {{body1}}, then {{body2}}, then {{body3}}, each followed by {{accountSignature}} (the footer).
@@ -14,7 +14,8 @@ import html
 import os
 import re
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 import httpx
 
@@ -175,8 +176,9 @@ def push() -> str:
     if not camp:
         raise RuntimeError("Set instantly_campaign_main (and instantly_campaign_catchall) on the Settings page")
     run_id = log_run("push")
-    n = {"pushed": 0, "blocked": 0, "stale": 0, "no_campaign": 0, "incomplete": 0, "duplicate": 0, "held_wa": 0}
+    n = {"pushed": 0, "blocked": 0, "stale": 0, "no_campaign": 0, "incomplete": 0, "duplicate": 0, "held_wa": 0, "no_room": 0}
     try:
+        room = lead_room()
         names = {k: guard(v, k[1]) for k, v in camp.items()}
         bl_emails, bl_domains = blocked()
         stale = datetime.now(timezone.utc) - timedelta(days=STALE_DAYS)
@@ -205,6 +207,9 @@ def push() -> str:
             if sorted(seq) != [1, 2, 3]:
                 n["incomplete"] += 1
                 continue
+            if room is not None and room <= 0:
+                n["no_room"] += 1  # the Instantly plan's upload limit is used up: waits for an upgrade
+                continue
             lead = call("POST", "/leads", json={
                 "campaign": camp[where], "email": email, "first_name": c["first_name"],
                 "last_name": c["full_name"].split()[-1], "company_name": c["jurisdiction"], "skip_if_in_workspace": True,
@@ -217,14 +222,27 @@ def push() -> str:
                 db.update("emails", {"instantly_lead_id": lead["id"]}, id=e["id"])
             db.update("contacts", {"status": "in_instantly"}, id=c["id"])
             n["pushed"] += 1
+            room = None if room is None else room - 1
         summary = (f"{n['pushed']} pushed to {', '.join(names.values())}; {n['blocked']} blocked, {n['stale']} need "
                    f"re-verifying, {n['no_campaign']} with no campaign for their time zone, {n['incomplete']} incomplete, "
-                   f"{n['duplicate']} already in Instantly, {n['held_wa']} Washington held (send_washington is off)")
-        finish(run_id, True, summary)
+                   f"{n['duplicate']} already in Instantly, {n['held_wa']} Washington held (send_washington is off)"
+                   + (f"; {n['no_room']} NOT pushed: the Instantly plan's upload limit is used up (upgrade the plan)"
+                      if n["no_room"] else f"; {room} uploads left on the Instantly plan" if room is not None else ""))
+        finish(run_id, not n["no_room"], summary)  # not ok = an Overview alert
         return summary
     except Exception as e:
         finish(run_id, False, repr(e))
         raise
+
+
+def lead_room() -> int | None:
+    """Uploads left on the Instantly plan. It's a lifetime total (Growth: 1,000): deleting leads frees none.
+    None if Instantly won't say, and then push doesn't limit itself."""
+    try:
+        o = call("GET", "/workspace-billing/plan-details")["subscriptions"]["outreach"]
+        return o["total_lead_limit"] - o["current_lead_count"]
+    except Exception:
+        return None
 
 
 # ---------- recheck ----------
@@ -406,6 +424,63 @@ def stats() -> str:
         summary = "new events: " + ", ".join(f"{v} {k}" for k, v in new.items())
         finish(run_id, True, summary)
         return summary
+    except Exception as e:
+        finish(run_id, False, repr(e))
+        raise
+
+
+# ---------- inbox ramp ----------
+RAMP = (10, 10, 15, 20, 25, 30)  # each inbox's daily limit on sending day 1, 2, 3... from settings.ramp_start; 30 = full
+RAMP_BOUNCE = 0.015  # no step up while 7-day bounces are above this (the kill switch trips at 2%)
+RAMP_MIN_SCORE = 90  # an inbox under this warmup score, or under 90% landing in the inbox, drops back to RAMP[0]
+CT = ZoneInfo("America/Chicago")
+
+
+def ramp(today: date | None = None) -> str:
+    """Once a weekday (it rides on the stats job): step each healthy inbox's daily limit up by 5, along RAMP.
+    Holds while the kill switch is on, Instantly is off or 7-day bounces are high. A sick inbox (not active, warmup off,
+    low warmup score, or warmup mail landing in spam) drops back to RAMP[0] and climbs again once it's healthy.
+    Never lowers a limit Sam set above the plan on purpose."""
+    s = settings()
+    today = today or datetime.now(CT).date()
+    start = s.get("ramp_start")
+    if not start or today.weekday() >= 5 or today.isoformat() < start or s.get("ramp_last") == today.isoformat():
+        return ""
+    db.set_setting("ramp_last", today.isoformat())  # first, so two stats runs at once can't both step
+    run_id = log_run("ramp")
+    try:
+        first = date.fromisoformat(start)
+        day = sum((first + timedelta(i)).weekday() < 5 for i in range((today - first).days))  # sending days before today
+        target = RAMP[min(day, len(RAMP) - 1)]
+        week = (today - timedelta(days=7)).isoformat()
+        count = lambda t: (db.client().table("events").select("id", count="exact").eq("type", t)
+                           .gte("occurred_at", week).limit(1).execute().count or 0)
+        sends, bounces = count("sent"), count("bounce")
+        hold = ("kill switch is on" if s.get("kill_switch") == "on"
+                else "Instantly is off" if s.get("instantly_enabled") != "true"
+                else f"bounces at {bounces / sends:.1%} over 7 days" if sends and bounces / sends > RAMP_BOUNCE else None)
+        accounts = [a for a in call("GET", "/accounts", params={"limit": 100})["items"] if a["email"].lower() not in NO_SEND]
+        warm = call("POST", "/accounts/warmup-analytics", json={"emails": [a["email"] for a in accounts]}).get("email_date_data", {})
+        cutoff = (today - timedelta(days=6)).isoformat()
+        changes, sick = [], []
+        for a in accounts:
+            days = [d for k, d in warm.get(a["email"], {}).items() if k >= cutoff]
+            inbox, spam = sum(d.get("landed_inbox", 0) for d in days), sum(d.get("landed_spam", 0) for d in days)
+            bad = (a["status"] != 1 or a["warmup_status"] != 1 or (a.get("stat_warmup_score") or 0) < RAMP_MIN_SCORE
+                   or (inbox + spam > 0 and inbox / (inbox + spam) < 0.9))
+            cur = a.get("daily_limit") or RAMP[0]
+            new = RAMP[0] if bad else cur if hold else max(cur, min(cur + 5, target))
+            if bad:
+                sick.append(a["email"])
+            if new != cur:
+                call("PATCH", f"/accounts/{a['email']}", json={"daily_limit": new})
+                changes.append(f"{a['email']} {cur}->{new}")
+        summary = (f"sending day {day + 1}, plan {target} a day per inbox: "
+                   + ("; ".join(changes) or "no change")
+                   + (f". Held: {hold}" if hold else "")
+                   + (f". Dropped back to {RAMP[0]} until healthy: {', '.join(sick)}" if sick else ""))
+        finish(run_id, not sick, summary)
+        return "ramp: " + summary
     except Exception as e:
         finish(run_id, False, repr(e))
         raise

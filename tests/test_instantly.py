@@ -1,6 +1,6 @@
 """push + stats against a fake Instantly (no account needed) and your real Supabase. Run: python -m tests.test_instantly"""
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 
 import httpx
 
@@ -9,6 +9,10 @@ from pipeline import db, instantly
 calls = []
 FOOTER = {"on": False}
 LOADED = []  # leads for the recheck part
+ROOM = {"n": None}  # uploads left on the Instantly plan; None = Instantly won't say
+ACCOUNTS = [{"email": "good@send.com", "status": 1, "warmup_status": 1, "stat_warmup_score": 100, "daily_limit": 10},
+            {"email": "spammy@send.com", "status": 1, "warmup_status": 1, "stat_warmup_score": 100, "daily_limit": 20},
+            {"email": "sam@capitalwebdesigners.airmailprimary.com", "status": 1, "warmup_status": 1, "daily_limit": 10}]
 
 
 class FakeVerifier:
@@ -36,6 +40,14 @@ def fake(request: httpx.Request) -> httpx.Response:
     if path == "/block-lists-entries":
         return httpx.Response(200, json={"items": [{"bl_value": "blocked-domain.com", "is_domain": True}]}
                               if request.method == "GET" else {"id": "x"})
+    if path == "/workspace-billing/plan-details" and ROOM["n"] is not None:
+        return httpx.Response(200, json={"subscriptions": {"outreach": {"total_lead_limit": 1000, "current_lead_count": 1000 - ROOM["n"]}}})
+    if path == "/accounts":
+        return httpx.Response(200, json={"items": ACCOUNTS})
+    if path == "/accounts/warmup-analytics":
+        return httpx.Response(200, json={"email_date_data": {"spammy@send.com": {"2027-01-06": {"landed_inbox": 5, "landed_spam": 5}}}})
+    if path.startswith("/accounts/") and request.method == "PATCH":
+        return httpx.Response(200, json={})
     if path == "/leads":
         return httpx.Response(200, json={"id": "lead-a", "email": body["email"]})
     if path == "/emails" and p["email_type"] == "sent":
@@ -57,7 +69,7 @@ def fake(request: httpx.Request) -> httpx.Response:
 def main():
     instantly._http = httpx.Client(base_url=instantly.API, transport=httpx.MockTransport(fake))
     zones = [instantly.setting_key(k, z) for k in ("valid", "catch_all") for z in instantly.ZONES]
-    keys = ["instantly_enabled", "instantly_stats_since", "kill_switch", "send_washington", *zones]
+    keys = ["instantly_enabled", "instantly_stats_since", "kill_switch", "send_washington", "ramp_start", "ramp_last", *zones]
     old = {k: db.get_setting(k) for k in keys}
     fresh, stale = datetime.now(timezone.utc).isoformat(), (datetime.now(timezone.utc) - timedelta(days=40)).isoformat()
     people = [("inst-a@gmail.com", fresh), ("inst-b@blocked-domain.com", fresh), ("inst-c@gmail.com", stale),
@@ -85,7 +97,14 @@ def main():
         print("Push refuses to run while a campaign step has no footer ({{accountSignature}}).")
 
         FOOTER["on"] = True
-        print(instantly.push())
+        ROOM["n"] = 0
+        assert "1 NOT pushed: the Instantly plan's upload limit" in instantly.push()
+        assert db.select("contacts", id=ids["inst-a@gmail.com"])[0]["status"] == "approved"
+        print("Push stops at the Instantly plan's upload limit and leaves the person approved.")
+        ROOM["n"] = 5
+        out = instantly.push()
+        assert "4 uploads left" in out, out
+        print(out)
         status = {r["email"]: r["status"] for r in db.client().table("contacts").select("email, status").in_("id", list(ids.values())).execute().data}
         assert status == {"inst-a@gmail.com": "in_instantly", "inst-b@blocked-domain.com": "do_not_contact",
                           "inst-c@gmail.com": "approved", "inst-wa@gmail.com": "approved", "inst-nc@gmail.com": "approved"}, status
@@ -132,6 +151,24 @@ def main():
         kept = {x for x in names if db.select("emails", contact_id=ids[f"inst-{x}@gmail.com"])[0]["instantly_lead_id"]}
         assert kept == {"good", "sent", "fresh"}, kept
         print("Recheck: good stays, invalid is removed, and anyone not confirmed leaves Instantly and is held.")
+
+        db.set_setting("ramp_start", "2027-01-05"); db.set_setting("ramp_last", "")
+        calls.clear()
+        assert instantly.ramp(date(2027, 1, 4)) == "" and instantly.ramp(date(2027, 1, 9)) == "", "not before the start or on weekends"
+        out = instantly.ramp(date(2027, 1, 7))  # Thursday = sending day 3: plan 15
+        patches = {p: b["daily_limit"] for m, p, b in calls if m == "PATCH"}
+        assert patches == {"/accounts/good@send.com": 15, "/accounts/spammy@send.com": 10}, (patches, out)
+        assert instantly.ramp(date(2027, 1, 7)) == "", "once a day"
+        db.set_setting("kill_switch", "on")
+        calls.clear()
+        out = instantly.ramp(date(2027, 1, 8))
+        assert "Held: kill switch is on" in out and [b for m, p, b in calls if m == "PATCH"] == [{"daily_limit": 10}], out
+        db.set_setting("kill_switch", "off")
+        ACCOUNTS[0]["daily_limit"] = 25
+        calls.clear()
+        instantly.ramp(date(2027, 1, 12))
+        assert ("PATCH", "/accounts/good@send.com", {"daily_limit": 30}) in calls, calls
+        print("Ramp: healthy inboxes step up 5 a weekday to 30 by Jan 12; holds on the kill switch; an inbox landing in spam drops to 10.")
     finally:
         for i in ids.values():
             db.delete("contacts", id=i)

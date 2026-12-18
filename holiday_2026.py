@@ -1,7 +1,8 @@
 """2026 holiday send plan for the Instantly campaigns.
 
     python holiday_2026.py december   # Dec 16-18 only: 5 inboxes at 10/day, campaigns end after Dec 18
-    python holiday_2026.py january    # Jan 5 on: all 8 inboxes at 10/day, end date cleared, campaigns started
+    python holiday_2026.py january    # Jan 5 on: all 8 inboxes start at 10/day, end date cleared, campaigns started;
+                                      # then the stats job's ramp steps them up to 30/day by Jan 12 while healthy
 
 The December end date is set in Instantly itself, so the pause happens even if this PC is off.
 "january" first re-checks everyone loaded but not emailed yet (pipeline recheck); if that fails, nothing starts.
@@ -28,6 +29,8 @@ def apply(mode: str):
     accounts = [a["email"] for a in I.call("GET", "/accounts", params={"limit": 100})["items"]
                 if a["email"].lower() not in I.NO_SEND]
     inboxes = [e for e in accounts if mode == "january" or e not in LATE]
+    if mode == "january":
+        I.db.set_setting("ramp_start", start)  # instantly.ramp takes it from here
     for e in inboxes:
         I.call("PATCH", f"/accounts/{e}", json={"daily_limit": PER_INBOX})
     for cid in I.campaigns(s).values():

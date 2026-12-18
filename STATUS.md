@@ -2,6 +2,18 @@
 
 Newest entry first. Updated at the end of every session.
 
+## 2026-12-18: inbox ramp to full capacity (30 a day each) by Jan 12
+
+**Built or changed**
+- `instantly.ramp()` rides on every stats run, once a weekday. From `ramp_start` (set by the Jan 5 resume), each inbox goes 10, 10, 15, 20, 25, then 30 a day: full on Tue Jan 12, 240 a day across 8 inboxes.
+- Safety: no step up while the kill switch is on, Instantly is off, or 7-day bounces are over 1.5%. An inbox that isn't active, has warmup off, a warmup score under 90, or under 90% of warmup mail landing in the inbox drops back to 10 and climbs again once healthy. Each step is a "ramp" run under Job health.
+- Push now checks the Instantly plan's upload room and stops cleanly at the limit (a failed push run = an Overview alert).
+- `daily_draft_limit` 25 -> 80 (about 240 a day / 3 emails each); `max_verifications_per_day` 100 -> 150.
+
+**Open**
+- Instantly Growth allows 1,000 uploaded people ever (850 left; deleting doesn't free any) and 5,000 emails a month. At full speed the 850 last about 11 sending days (around Jan 20). Then only follow-ups go out until Sam upgrades (Hypergrowth: 25,000 people, 100,000 emails). Sam's call: paid.
+- Full speed still needs the always-on PC verifying from about Jan 2: the writer's 80 a day are all over 30 days old and wait for a re-check.
+
 ## 2026-12-17: stats every 15 minutes on the always-on PC (built, not installed yet)
 
 **Built or changed**

@@ -81,6 +81,8 @@ def main():
         if args.job == "stats":
             from pipeline import optimizer
             print(optimizer.guard())  # fresh bounce/unsubscribe numbers: check the kill switch now
+            if r := instantly.ramp():  # once a weekday: step the inbox daily limits up (or hold)
+                print(r)
     elif args.job == "recheck":
         from pipeline import instantly
         print(instantly.recheck(dry_run=args.dry_run))
